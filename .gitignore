@@ -20,6 +20,7 @@ radar-digest-state.json.corrupt-*
 arcade-state.json
 motw-state.json
 motw-state.json.corrupt-*
+# Left on the server by the Minecraft Realm post, which moved to ViceCraft Bot
 minecraft-state.json
 minecraft-state.json.corrupt-*
 remote-config-cache.json
