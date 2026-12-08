@@ -17,6 +17,9 @@ lobby-state.json
 lobby-state.json.corrupt-*
 radar-digest-state.json
 radar-digest-state.json.corrupt-*
+radar-dm-games-state.json
+radar-dm-games-state.json.corrupt-*
+radar-dm-games-state.json.tmp
 arcade-state.json
 motw-state.json
 motw-state.json.corrupt-*

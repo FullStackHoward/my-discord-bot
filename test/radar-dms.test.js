@@ -12,6 +12,15 @@ process.env.VG_LFG_CHANNEL = '900000000000000012';
 process.env.VG_GAME_FORUMS_CHANNEL = '900000000000000013';
 process.env.VG_GAME_CHAT_CHANNEL = '900000000000000014';
 
+// The DM registry holds undecided games by default, so the game these tests play is
+// seeded as allowed, and the registry is pointed at a scratch file rather than the repo.
+const path = require('node:path');
+const os = require('node:os');
+const fs = require('node:fs');
+process.env.RADAR_DM_ALLOWED_GAMES = 'Helldivers 2';
+process.env.RADAR_DM_GAMES_STATE_PATH = path.join(
+    fs.mkdtempSync(path.join(os.tmpdir(), 'radar-dms-')), 'dm-games.json');
+
 const { test, beforeEach } = require('node:test');
 const assert = require('node:assert');
 
@@ -70,7 +79,11 @@ stub('../lib/utils', {
     canManageRole: () => true,
     respondWithError: async () => {}
 });
-stub('../lib/staff-log', { sendStaffLog: async () => {}, errorField: () => ({ name: 'e', value: 'e' }) });
+stub('../lib/staff-log', {
+    sendStaffLog: async () => {},
+    sendStaffLogMessage: async () => null,
+    errorField: () => ({ name: 'e', value: 'e' })
+});
 
 const radar = require('../lib/radar');
 
