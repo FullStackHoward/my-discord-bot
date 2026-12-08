@@ -184,6 +184,20 @@ VC_GAME_CHAT_CHANNEL=
 # Public callouts and the board headcount still count them. Set it to empty to
 # exclude nothing.
 RADAR_DM_IGNORED_GAMES=Wordle
+# Launch seed for the Radar DM allowlist, comma separated, for example
+# Fortnite,Battlefield 6,Minecraft. Radar only DMs about allowed games. The seed
+# is applied on every load and only fills in undecided games: it never overrides
+# an Allow or Block already made with /radar-dm-games. Names must match what
+# Discord reports; case and spacing do not matter. Set it before the first
+# deploy, since every game not seeded stops DMing until it is allowed.
+RADAR_DM_ALLOWED_GAMES=
+# Post a review card (Allow DMs / Block DMs) to the bot log channel the first
+# time an undecided game reaches 2 players. Default true; false leaves review to
+# /radar-dm-games review.
+RADAR_DM_REVIEW_CARDS=true
+# Optional. Overrides where the allowlist state file lives. Defaults to
+# radar-dm-games-state.json next to index.js.
+RADAR_DM_GAMES_STATE_PATH=
 # Weekly top 5 games digest. Off until the api.vicers.net endpoint exists: results
 # still queue locally either way, so turning it on later loses nothing and leaving
 # it off avoids retrying against a 404. Everything else about the digest needs no
@@ -348,7 +362,7 @@ Opt-in presence matching, so squads form without anyone having to ask "who's on?
 
 - Members opt in with `/vice-radar join`. `/vice-radar leave` opts back out.
 - **Everyone with a visible activity status is counted**, opted in or not. The role decides only whether that person is DM'd about a match, never whether they are counted toward one. The headcount in a DM or a public post is the real number of people playing.
-- When **two or more** people are playing the same game at the same time, every opted-in member among them gets one DM. At **three or more**, a public embed also posts to the radar channel. The two thresholds are deliberately different: a pair overlapping is worth a private nudge to the two people it concerns, not a post everyone sees.
+- When **two or more** people are playing the same game at the same time, every opted-in member among them gets one DM, provided the game has been allowed (see below). At **three or more**, a public embed also posts to the radar channel. The two thresholds are deliberately different: a pair overlapping is worth a private nudge to the two people it concerns, not a post everyone sees.
 - Only activities Discord reports as *Playing* count. Streaming, Listening (Spotify), Watching, and custom statuses are ignored. Games are matched on their exact activity name.
 - While a squad stays together, the public post repeats only when the headcount reaches a **new high**. Once the count falls below two, the streak resets — the next time it reaches two, it's treated as brand new.
 
@@ -359,7 +373,21 @@ Opt-in presence matching, so squads form without anyone having to ask "who's on?
 - Edits are gathered onto a three-second timer, so five people starting at once costs one round of edits rather than five. Nothing delays a first DM.
 - Opting in **while already playing** gets you the DM for the match you are in straight away, rather than waiting for your next presence event. Opting out mid-match drops you from everyone else's next round of edits, but leaves you counted in the headcount — tracking has never been tied to the role.
 - A DM that can't be delivered or edited (closed DMs, bot blocked, message deleted) is logged once and left alone. It is never retried, because the retry would arrive as the duplicate this design exists to avoid.
-- **Discord Activities get no DM.** Wordle and the rest are played inside Discord with whoever is already in the call, so a DM telling you to go and find players is noise. Controlled by `RADAR_DM_IGNORED_GAMES`, DMs only — the public callout and the board count are unaffected.
+- **Only allowed games get a DM.** The default policy is `allowlist`: Radar DMs only about games that have been allowed, and undecided games are held (no DM). The bot learns games from presence. The first time an undecided game reaches 2 players it posts a review card with **Allow DMs** / **Block DMs** buttons to the guild's bot log channel (owner only). For a bulk pass, `/radar-dm-games review` pages through everything still undecided. Public callouts and the board headcount are unchanged and still count every game, allowed or not.
+- **Discord Activities get no DM.** Wordle and the rest are played inside Discord with whoever is already in the call, so a DM telling you to go and find players is noise. Controlled by `RADAR_DM_IGNORED_GAMES`, DMs only: the public callout and the board count are unaffected. It is a hard block above the registry: an Allow cannot override it.
+
+**`/radar-dm-games`** (owner only) manages the per-game allowlist:
+
+| Command | What it does |
+|---|---|
+| `/radar-dm-games review [status]` | Pages through games by status (pending by default), 25 at a time, most played first. Two select menus allow or block the picked games; each pick saves at once. |
+| `/radar-dm-games allow\|block\|reset game` | Sets one game. `game` autocompletes from known games, but free text is accepted, so a game can be allowed before anyone has played it. `reset` puts it back to undecided. |
+| `/radar-dm-games list [status]` | Lists games with their status. |
+| `/radar-dm-games policy mode` | `allowlist` (default, undecided games are held) or `blocklist` (undecided games DM, only blocked ones are held). Stored in the state file, so changing it needs no deploy. |
+
+Registering `/radar-dm-games` needs one PM2 restart; after that, deciding games never does.
+
+**The callout subtext** is now two lines: one for multiplayer (use `/vice-radar join` or grab the role to be pinged when others are playing), one for single-player (start a thread in the game forums channel). The `/vice-radar join` reply likewise says "For multiplayer games" rather than promising a DM for whatever you play.
 
 **The group chat button** creates a **private thread** in the radar channel and adds everyone in the match who is on Radar. A bot cannot open a real group DM: that endpoint belongs to Discord's retired GameBridge SDK and needs an OAuth2 token from every person who would be in it, so a thread is the closest thing on offer. Pressing it again points at the same thread rather than making a second one, and somebody who starts the game later is added to it on the next round of edits. A button from a match that has since ended answers that it has ended. Being counted in a match is not consent to being put in a chat about it, so only opted-in members are added.
 
@@ -803,6 +831,8 @@ Logging never interrupts the action that triggered it: if a log channel is missi
 
 The bot runs on an AlmaLinux server managed with PM2. Deployments are handled via a GitHub pipeline — pushing to the main branch triggers a pull on the server and restarts `vice-verify-bot` automatically.
 
+**Deploy notes (Vice Radar DM allowlist).** Set `RADAR_DM_ALLOWED_GAMES` before deploying: on first deploy every game that is not in the seed stops getting Radar DMs until it is allowed. If `radar-dm-games-state.json` is unreadable, it is moved aside to `radar-dm-games-state.json.corrupt-<timestamp>` and staff get one log notice; DMs are then held for everything except the seed until games are re-allowed.
+
 ---
 
 ## Bot Permissions Required
@@ -875,6 +905,11 @@ vice-community-bot/
 │   │   ├── index.js                # Vice Radar (Feature E)
 │   │   ├── dm-plan.js              # Who gets a DM, and the DM payloads (pure)
 │   │   ├── phrase-bank.js          # Loads data/radar-phrases.json on every pick
+│   │   ├── dm-games/
+│   │   │   ├── index.js            # Registry wiring: seed, learn games, review cards, decisions
+│   │   │   ├── store.js            # Atomic state file, per-game status, policy, corrupt-file handling
+│   │   │   ├── panel.js            # Review card and /radar-dm-games review panel (embeds, buttons)
+│   │   │   └── commands.js         # /radar-dm-games and its button handlers (owner only)
 │   │   └── game-digest/
 │   │       ├── index.js            # Sampler, Sunday scheduler, the post, history queue
 │   │       ├── digest.js           # Window maths, ranking, the embed (pure)
@@ -929,6 +964,7 @@ vice-community-bot/
 ├── gamer-id-state.json             # Gamer ID cleanup on/off setting (never committed)
 ├── lobby-state.json                # LFG profiles, lobbies, crews, series (never committed)
 ├── radar-digest-state.json         # Game minutes, week records, history queue (never committed)
+├── radar-dm-games-state.json       # Per-game DM allow/block registry and policy (never committed)
 ├── test/                           # node:test unit tests for the pure LFG and Radar modules
 ├── .gitignore
 ├── package.json

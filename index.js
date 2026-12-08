@@ -31,6 +31,7 @@ const slashCommands = require('./lib/slash-commands');
 const prefixCommands = require('./lib/prefix-commands');
 const radar = require('./lib/radar');
 const gameDigest = require('./lib/radar/game-digest');
+const radarDmGames = require('./lib/radar/dm-games');
 const activity = require('./lib/activity');
 const activitySeeding = require('./lib/activity/seeding');
 const activityRoleSweep = require('./lib/activity/role-sweep');
@@ -137,6 +138,14 @@ client.once('ready', () => {
             void lobby.runLobbySweep();
         }, LOBBY_SWEEP_INTERVAL_MS);
     }, LOBBY_SWEEP_START_DELAY_MS);
+
+    // Vice Radar's per-game DM registry. The file is loaded synchronously the first time
+    // anything reads it, so a presence event that beats this still sees the real list;
+    // this starts the flush and reports a quarantined file or a missing log channel.
+    const radarGuildIds = Object.keys(SERVER_CONFIGS).filter(guildId => radar.radarConfigFor(guildId));
+    if (radarGuildIds.length > 0) {
+        void radarDmGames.start(radarGuildIds);
+    }
 
     // Vice Radar weekly game digest. Ticks every minute; the five-minute sampling slot
     // and the Sunday post are both decided inside the tick, so the interval can drift or
@@ -261,6 +270,12 @@ function shutdown(signal) {
         gameDigest.flush();
     } catch (error) {
         console.error('Failed to flush the Radar digest state on shutdown:', error);
+    }
+
+    try {
+        radarDmGames.flush();
+    } catch (error) {
+        console.error('Failed to flush the Radar DM game registry on shutdown:', error);
     }
 
     try {
