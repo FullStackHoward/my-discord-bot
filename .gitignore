@@ -29,6 +29,7 @@ minecraft-state.json.corrupt-*
 remote-config-cache.json
 remote-config-cache.json.corrupt-*
 data/radar-games.json
+data/lfg-free-days.json
 
 # Optional local files
 .DS_Store

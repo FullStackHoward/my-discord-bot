@@ -275,6 +275,11 @@ LOBBY_MAX_DAYS_AHEAD=14
 LOBBY_MIN_LEAD_MINUTES=10
 LOBBY_REMINDER_MINUTES=60
 
+# Holidays count as weekend days for the time lists and availability matching. Set to
+# "false" for weekends only. LOBBY_FREE_DAYS_FILE moves the editable file (see LFG below).
+LOBBY_FREE_DAYS_ENABLED=true
+LOBBY_FREE_DAYS_FILE=data/lfg-free-days.json
+
 # The LFG channel backstop. Must be exactly "true" to delete non-command posts there.
 # Discord permissions do the real enforcement; this catches what gets through.
 LOBBY_CHANNEL_GUARD_ENABLED=false
@@ -711,6 +716,31 @@ Join, Maybe, Leave and Show tags, plus host controls for seats, note, crossplay,
 template and cancelling. Every card gets its own thread, which is where reminders and
 chatter go.
 
+- **Weekends and holidays.** The weekend blocks on a profile also apply on US federal
+  holidays, and a holiday that lands on a Saturday or Sunday frees the Friday before or the
+  Monday after. This drives the default `when` list, nudges and `/lobby-stats`. With `when`
+  left blank, a work day offers the evening hours and a free day offers the whole day (the
+  hours are constants at the top of `lib/lobby/time.js`), always including today, tomorrow
+  and the next two free days. A typed search such as `sat` is spread across the matching
+  days on the hour, and typing more (`sat 8`) narrows it to half hours. Any time can still
+  be reached by typing, so a missing holiday never blocks anyone. Add or remove days
+  without a deploy in the gitignored `data/lfg-free-days.json`, which is read fresh when it
+  changes (a missing file means the built-in holidays, a broken one is logged and ignored):
+
+  ```json
+  {
+    "add": [
+      { "month": 12, "day": 24, "name": "Christmas Eve" },
+      { "month": 11, "weekday": "thu", "nth": 4, "offsetDays": 1, "name": "Day after Thanksgiving" },
+      { "date": "2027-07-05", "name": "One-off day" }
+    ],
+    "remove": ["Columbus or Indigenous Peoples' Day"]
+  }
+  ```
+
+  An entry is a fixed `month` and `day`, an `nth` weekday of a `month` (`nth` 1 to 5, or
+  `"last"`, with `weekday` as `mon` to `sun`), or an exact `date`, each with an optional
+  `offsetDays`.
 - **Seats and the waitlist.** Once the seats are gone, joining puts you on the waitlist. If
   somebody leaves, the first person waiting is moved in, mentioned in the thread and DM'd.
   Raising the seat count absorbs the waitlist in order.
@@ -942,6 +972,7 @@ vice-community-bot/
 │       ├── guilds.js               # Which guilds run lobbies
 │       ├── state.js                # Persisted state and the seat/waitlist machine
 │       ├── time.js                 # Zones, slot generation, blocks, weekly recurrence
+│       ├── free-days.js            # Holidays that count as weekend days, plus the editable file
 │       ├── games.js                # Member-submitted game registry rules
 │       ├── render.js               # Cards, board, panels, DMs (pure builders)
 │       ├── components.js           # Buttons, selects, modals
