@@ -386,7 +386,7 @@ Opt-in presence matching, so squads form without anyone having to ask "who's on?
 | Command | What it does |
 |---|---|
 | `/radar-dm-games review [status]` | Pages through games by status (pending by default), 25 at a time, most played first. Two select menus allow or block the picked games; each pick saves at once. |
-| `/radar-dm-games allow\|block\|reset game` | Sets one game. `game` autocompletes from known games, but free text is accepted, so a game can be allowed before anyone has played it. `reset` puts it back to undecided. |
+| `/radar-dm-games allow\|block\|reset game` | Sets one game. `game` autocompletes from known games, undecided ones first, and leaves out games already in the state you are setting (so `allow` hides allowed games). Free text is still accepted, so a game can be allowed before anyone has played it. `reset` puts it back to undecided. |
 | `/radar-dm-games list [status]` | Lists games with their status. |
 | `/radar-dm-games policy mode` | `allowlist` (default, undecided games are held) or `blocklist` (undecided games DM, only blocked ones are held). Stored in the state file, so changing it needs no deploy. |
 
