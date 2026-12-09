@@ -346,6 +346,24 @@ test('autocomplete offers registry games and is empty for anyone else', async ()
     assert.deepEqual(stranger.replies[0].payload, []);
 });
 
+test('autocomplete leaves out games already in the state the subcommand sets', async () => {
+    dmGames.store.observe(GUILD, ['Halo Infinite', 'Hades', 'Hollow Knight']);
+    dmGames.store.notePeak(GUILD, 'Halo Infinite', 5);
+    dmGames.store.decide(GUILD, 'Halo Infinite', 'allowed', OWNER);
+    dmGames.store.decide(GUILD, 'Hollow Knight', 'blocked', OWNER);
+
+    const suggest = async subcommand => {
+        const typing = interaction({ options: { subcommand, focused: 'h' } });
+        await commands.handleRadarDmGamesAutocomplete(typing);
+        return typing.replies[0].payload.map(choice => choice.name);
+    };
+
+    // Pending games come first even when a decided one has a higher peak.
+    assert.deepEqual(await suggest('allow'), ['Hades', 'Hollow Knight']);
+    assert.deepEqual(await suggest('block'), ['Hades', 'Halo Infinite']);
+    assert.deepEqual((await suggest('reset')).sort(), ['Halo Infinite', 'Hollow Knight']);
+});
+
 test('the callout carries the new two-line subtext', async () => {
     dmGames.store.decide(GUILD, GAME, 'blocked', OWNER);
     await play([member('a'), member('b'), member('c')]);
