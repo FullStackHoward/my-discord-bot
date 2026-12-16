@@ -3,11 +3,43 @@ on:
   push:
     branches:
       - main
+  pull_request:
+    branches:
+      - main
+# Pushes run one at a time, tests included, so an older commit with slow tests cannot
+# replace a newer deploy that is waiting. Each pull request run gets a group of its own.
+concurrency:
+  group: ${{ github.event_name == 'push' && 'deploy-vice-verify-bot' || github.run_id }}
+  cancel-in-progress: false
 jobs:
-  deploy:
+  test:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm test
+  deploy:
+    needs: test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      # The server pulls whatever is on main, so only deploy while that is the commit
+      # tested above. If main has moved on, the newer commit's own run deploys it.
+      - name: Check main is still the tested commit
+        id: main
+        run: |
+          head=$(git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" refs/heads/main)
+          head=${head%%[[:space:]]*}
+          if [ "$head" = "$GITHUB_SHA" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Not deployed: tested $GITHUB_SHA, but main is now at $head."
+          fi
       - name: Deploy to server
+        if: steps.main.outputs.current == 'true'
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.SSH_HOST }}
