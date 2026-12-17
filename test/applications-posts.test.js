@@ -50,20 +50,21 @@ function member(id, { roles = [], nickname = null, ...options } = {}) {
     return one;
 }
 
-function message(id, thread, embeds) {
+function message(id, thread, embeds, components = []) {
     const reactions = new Collection();
     const one = {
-        id, embeds, deleted: false,
+        id, embeds, components, deleted: false,
         reactions: { cache: reactions },
         async react(emoji) {
             calls.push(['react', id, emoji]);
             vote(one, emoji, BOT, true);
         },
-        async edit({ embeds: next, allowedMentions }) {
+        async edit({ embeds: next, components: buttons, allowedMentions }) {
             if (thread.archived) throw discordError(50083, 'Thread is archived');
             calls.push(['edit', id]);
             assert.deepStrictEqual(allowedMentions, NO_MENTIONS);
             one.embeds = next;
+            if (buttons) one.components = buttons;
         }
     };
     return one;
@@ -95,7 +96,7 @@ function unvote(target, emoji, userId) {
     return { message: target };
 }
 
-function makeThread({ id = newId(), name, embeds, owner = BOT, parent = FORUM } = {}) {
+function makeThread({ id = newId(), name, embeds, components, owner = BOT, parent = FORUM } = {}) {
     const thread = {
         id, name, ownerId: owner, parentId: parent, archived: false, locked: false, sent: [],
         messages: {
@@ -115,9 +116,15 @@ function makeThread({ id = newId(), name, embeds, owner = BOT, parent = FORUM } 
         },
         async setArchived(value) { calls.push([value ? 'archive' : 'unarchive', id]); thread.archived = value; },
         async setLocked(value) { if (lockFails) throw discordError(50013); calls.push(['lock', id]); thread.locked = value; },
+        async setName(value) { calls.push(['rename', id, value]); thread.name = value; },
+        async fetchStarterMessage() {
+            if (starterFails) throw discordError(0, 'timed out');
+            if (!thread.starter) throw discordError(10008);
+            return thread.starter;
+        },
         async delete() { calls.push(['delete', id]); threads.delete(id); }
     };
-    thread.starter = message(id, thread, embeds);
+    thread.starter = message(id, thread, embeds, components);
     threads.set(id, thread);
     return thread;
 }
@@ -161,7 +168,7 @@ function reset() {
                 assert.deepStrictEqual(first.allowedMentions, NO_MENTIONS);
                 assert.strictEqual(autoArchiveDuration, 10080);
                 calls.push(['create', name]);
-                return makeThread({ id: newId(), name, embeds: first.embeds });
+                return makeThread({ id: newId(), name, embeds: first.embeds, components: first.components });
             },
             async fetchActive() {
                 return { threads: new Collection([...threads.values()].filter(one => !one.archived).map(one => [one.id, one])) };
@@ -183,6 +190,7 @@ function reset() {
 let listed;
 let sendFails;
 let lockFails;
+let starterFails;
 let listFails;
 let lookupFails;
 let forumId;
@@ -259,6 +267,7 @@ beforeEach(() => {
     listFails = false;
     sendFails = false;
     lockFails = false;
+    starterFails = false;
     lookupFails = false;
     forumId = FORUM;
     reported = [];
@@ -293,7 +302,8 @@ test('an applicant in the server is posted once, with votes started and nothing 
     member(APPLICANT, {});
     await sync();
 
-    assert.deepStrictEqual(created(), [['create', 'x_sniper_x · Xbox, PC (Steam) #12']]);
+    // No application number in the title or on the post: members read the forum.
+    assert.deepStrictEqual(created(), [['create', 'x_sniper_x · Xbox, PC (Steam)']]);
     const thread = onlyThread();
     assert.deepStrictEqual(reported, [
         ['joined', 12, {}],
@@ -331,6 +341,47 @@ test('a post made just before a restart is found, not made again', async () => {
     make();
     await sync();
     assert.strictEqual(created().length, 2);
+});
+
+test('members never see the application number on a post', async () => {
+    member(APPLICANT, {});
+    await sync();
+    const thread = onlyThread();
+    assert.doesNotMatch(thread.name, /#\d/);
+    assert.doesNotMatch(JSON.stringify(thread.starter.embeds), /#12|Application #/);
+    // The buttons carry it, which nobody sees.
+    assert.ok(JSON.stringify(thread.starter.components).includes(':12'));
+});
+
+test('a post whose first message cannot be read is not posted again', async () => {
+    member(APPLICANT, {});
+    await sync();
+    make();
+    starterFails = true;
+    await sync();
+    assert.strictEqual(created().length, 1, 'not knowing could mean posting twice');
+});
+
+test('an older post whose title ends in its number loses the number, once; a title staff changed is left', async () => {
+    member(APPLICANT, {});
+    makeThread({ id: '900000000000000555', name: 'x_sniper_x · Xbox, PC (Steam) #12', embeds: [] });
+    listed = [application({ thread_id: '900000000000000555', message_id: '900000000000000555', posted_at: '2026-12-16T11:00:00Z', status: 'in_review' })];
+    make();
+    await sync();
+    assert.deepStrictEqual(calls.filter(([kind]) => kind === 'rename'), [['rename', '900000000000000555', 'x_sniper_x · Xbox, PC (Steam)']]);
+    assert.strictEqual(created().length, 0, 'kept, not made again');
+
+    await sync();
+    assert.strictEqual(calls.filter(([kind]) => kind === 'rename').length, 1, 'once');
+
+    // A title staff changed by hand is not touched.
+    threads.clear();
+    calls.length = 0;
+    makeThread({ id: '900000000000000556', name: 'Ask about their mic', embeds: [] });
+    listed = [application({ thread_id: '900000000000000556', message_id: '900000000000000556', posted_at: '2026-12-16T11:00:00Z', status: 'in_review' })];
+    make();
+    await sync();
+    assert.deepStrictEqual(calls.filter(([kind]) => kind === 'rename'), []);
 });
 
 test('if the forum\'s posts cannot be read, nothing is posted, in case it is already there', async () => {

@@ -49,6 +49,14 @@ beforeEach(() => {
     fs.rmSync(path.dirname(FILE), { recursive: true, force: true });
 });
 
+test('settings without a rules link are fine: Discord\'s own rules screen replaced it', async () => {
+    const { rules_url: _gone, ...withoutRules } = section();
+    answer = ok(withoutRules);
+    const now = (await started()).get('vicegamers');
+    assert.strictEqual(now.accepting, true);
+    assert.strictEqual('rulesUrl' in now, false);
+});
+
 test('reads the settings, ignoring what it does not know', async () => {
     answer = ok(section({ something_new: 1, rules_url: 'HTTPS://x.test' }));
     const now = (await started()).get('vicegamers');
