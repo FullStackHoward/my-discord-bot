@@ -414,9 +414,25 @@ The messages name the waiting room as a channel (the apply channel if no waiting
 
 Nothing is sent where the apply channel is not set, nor to bots and staff. While a community is not accepting applications, only people who already applied are messaged.
 
+**The waiting room.** Every 10 minutes, for each community, the bot looks at everybody in its server who is not let in (no verified role), and asks the API whether each has an open application in either community. Bots, owners, staff of either server, people let in on another server that counts (the other main server, and the Application Server while it is still a source), and anyone being decided on are left out.
+
+- **Each person has a clock.** It starts at the latest of: joining, applications opening or reopening, their last application closing in either community, losing the verified role, **posting in the waiting room**, reminders being switched on, and the end of an API outage of more than 30 minutes (nobody could apply during it). A post counts in the waiting room in admin, `VG_WAITING_ROOM_CHANNEL` / `VC_WAITING_ROOM_CHANNEL`, the apply channel, and threads in them, but not Discord's own "joined" message.
+- **Reminder**, while reminders are on: `reminder_hours` (8) after the clock started, a mention in the apply channel and a DM. It links the application page, asks whether they applied with a different Discord account, and says a referred person can say so in the waiting room. While removals are on, it also says when they will be removed. At most 20 a run, 10 to a message. A reminder only counts if the channel message went out; the DM is a courtesy.
+- **Removal**, while removals are on: at `kick_hours` (24) after the clock started, and at least 16 hours after a reminder that warned them (whatever the hours in admin say), which was given since removals were last switched on. They get a DM (once, however many tries the removal takes), then are kicked, never banned, through `lib/applications/removal.js`. The staff log lists who was removed.
+- **Just before each removal**, one person at a time, everything is asked again: Discord (still here, still not let in, not staff, not being decided on, the bot can remove them), the API (still no open application, and their time is still up), the other servers (only "unknown member" counts as not there), and the waiting room's messages and threads (archived ones too) back to their warning, for posts made while the bot was not listening. Anything that cannot be checked means no removal. All but the other servers are asked again after the DM, right before the kick. Someone the bot cannot remove is reported and tried again a day later.
+- **Never more than 10 removals at once on its own.** With more due, nobody is removed: the staff log gets the list and a **Remove these N** button. Removals stay held, however few are due, until it is pressed or nobody is due. Only staff can press it, each person is checked again first, and the list goes out of date after a day, when a new one is posted. A long list of who was removed is attached as a file.
+- **Left alone:** anybody with an open application, anybody the API did not answer about, and anybody approved or let in since they joined who has no role (they are listed for staff to fix with `/verify`).
+- **Paused** while the settings are more than 10 minutes old and while the community is not accepting applications (reopening restarts every clock and voids warnings). Also paused, and staff are told at most every 6 hours, while a member list of this or another server cannot be read in full, if the bot's verified role is missing from the server or differs from the one in admin, and if more than half the server would count as not let in.
+- **The daily report** goes to the staff log once a day, and when a switch changes, also while reminders and removals are off: who is over the time limit, who was reminded and when they are due, who has not been reminded yet, subscribers and boosters (listed apart, treated the same), and how many have applied or are unknown. The full list is attached. Review it before turning removals on.
+- **Staff reminders:** an application posted at least `staff_reminder_hours` (24) ago whose applicant is in the server goes to the staff log with a link, then daily until it is decided, up to 25 at a time, longest unmentioned first. Not while staff are waiting for the applicant's answer.
+
+The state (when each person was first seen, posted, reminded and warned) is `applications-waiting-room.json`, beside the other files. If it is lost, everybody gets a new clock, which only gives them longer.
+
 The bot needs, in each applications forum: View Channel, Create Posts (Send Messages), Send Messages in Threads, Embed Links, Add Reactions, Read Message History and Manage Threads. Leave "Require tags when posting" off: the bot adds no tags. Staff are told if it cannot post.
 
-The saved settings, the queue and the post state are `applications-settings.json`, `applications-outbox.json` and `applications-posts.json` in `~/.config/vice-verify-bot/`, beside the `.env`. The queue can hold reasons and private notes from staff, so it is kept out of the project folder, which is under `public_html`. Do not delete it while updates are waiting.
+The bot needs, in the apply channel and waiting room: View Channel, Send Messages and Read Message History. If AutoMod limits mentions, the bot has to be allowed 10 in a message. It needs Kick Members, and its role above the people it removes.
+
+The saved settings, the queue, the post state and the waiting room are `applications-settings.json`, `applications-outbox.json`, `applications-posts.json` and `applications-waiting-room.json` in `~/.config/vice-verify-bot/`, beside the `.env`. The queue can hold reasons and private notes from staff, so it is kept out of the project folder, which is under `public_html`. Do not delete it while updates are waiting.
 
 ### Hourly Reconciliation
 
@@ -941,7 +957,7 @@ When inviting the bot to a server, the following permissions are required:
 - Embed Links (required in every log channel — all staff logs are embeds)
 - Read Message History
 - Manage Events (required for planned event sync feature)
-- Kick Members (required on the Application Server for the auto-kick, and on the main servers for `/purge`)
+- Kick Members (required on the Application Server for the auto-kick, and on the main servers for `/purge`, Deny and the waiting room)
 - Attach Files (required in every log channel — long activity, purge and gamer ID lists are posted as `.txt` attachments)
 - Manage Messages in the gamer ID forum (to delete departed members' posts), plus Manage Threads if a thread has to be unarchived to delete in it
 - View Channel, Read Message History and Manage Threads in each introductions forum (to delete departed members' threads)
@@ -1000,7 +1016,8 @@ vice-community-bot/
 │   │   ├── post.js                 # What a post says, within Discord's limits
 │   │   ├── decisions.js            # Approve, Deny and Needs info
 │   │   ├── waiver.js               # Closes the applications of people verified another way
-│   │   ├── removal.js              # The one kick, for Deny and the waiting-room sweep
+│   │   ├── removal.js              # The one kick, for Deny and the waiting room
+│   │   ├── waiting-room.js         # Reminders, removals and the daily report for those who have not applied
 │   │   ├── open-applicants.js      # Who has an open application, for activity and /purge
 │   │   ├── join.js                 # The message for someone who joins unverified
 │   │   ├── api.js                  # Every call to the API, and telling a no from no answer
@@ -1032,7 +1049,7 @@ vice-community-bot/
 │   │   ├── index.js                # State, signal capture, classification, role swaps
 │   │   ├── seeding.js              # One-time message-history backfill (resumable)
 │   │   ├── role-sweep.js           # Daily Active/Inactive labeling
-│   │   ├── purge.js                # /purge and /purge-exempt (the only removal path)
+│   │   ├── purge.js                # /purge and /purge-exempt (activity's only removal path)
 │   │   └── report.js               # /activity
 │   ├── gamer-id/
 │   │   ├── index.js                # Forum scan, delete logic, leave debounce, reconcile

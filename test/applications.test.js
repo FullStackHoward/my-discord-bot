@@ -11,7 +11,7 @@ const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'applications-'));
 after(() => fs.rmSync(DIR, { recursive: true, force: true }));
 Object.assign(process.env, { APPLICATIONS_DATA_DIR: DIR, BOT_API_SECRET: 'shared', APPLICATIONS_BOT_SECRET: 'own' });
 
-const { VG, VC, logs, reset, ROLES } = require('./support/membership');
+const { VG, VC, APP, OWNER, logs, reset, ROLES, guilds, addMember, discordError } = require('./support/membership');
 
 const APPLICANT = '970000000000000002';
 const STAFF = '970000000000000003';
@@ -19,12 +19,14 @@ const application = { id: 12, community: 'vicegamers', discord_id: APPLICANT };
 
 const calls = [];
 let answer;
+// Changes to what the API sends as the settings.
+let sent = {};
 const section = changes => ({
     accepting: true, reminders_on: false, kicks_on: false, opened_at: null,
     apply_url: '', rules_url: '', discord_url: '',
     waiting_room_channel_id: '', apply_channel_id: '', forum_channel_id: '',
     verified_role_id: ROLES.vgVerified, staff_role_ids: [], reminder_hours: 8, kick_hours: 24,
-    staff_reminder_hours: 24, post_removal_days: 7, ...changes
+    staff_reminder_hours: 24, post_removal_days: 7, ...sent, ...changes
 });
 
 const api = require('../lib/applications/api');
@@ -45,6 +47,7 @@ beforeEach(() => {
     calls.length = 0;
     answer = { outcome: 'ok', body: { changed: true } };
     process.env.APPLICATIONS_BOT_SECRET = 'own';
+    sent = {};
 });
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 20));
@@ -136,4 +139,67 @@ test('the main chat is the Member of the Week channel, else the weekly digest ch
     } finally {
         [SERVER_CONFIGS[VG].motw, SERVER_CONFIGS[VG].radar] = before;
     }
+});
+
+// ---- The waiting room's view of Discord ---------------------------------------------------
+
+test('before a removal, every server that lets people in is asked, and only "unknown member" means not there', async () => {
+    const { checkElsewhere } = applications.waitingRoomChecks;
+    assert.strictEqual(await checkElsewhere(APPLICANT, VG), 'clear');
+    assert.ok(guilds[VC].forcedFetches >= 1 && guilds[APP].forcedFetches >= 1, 'asked Discord, not the cache');
+
+    const cases = [
+        ['verified in the other main server', () => addMember(VC, APPLICANT, { roles: [ROLES.vcVerified] }), 'accepted'],
+        ['staff in the other main server', () => addMember(VC, APPLICANT, { roles: [ROLES.vcStaff] }), 'accepted'],
+        ['accepted on the Application Server', () => addMember(APP, APPLICANT, { roles: [ROLES.accepted] }), 'accepted'],
+        ['waiting in the other main server too', () => addMember(VC, APPLICANT), 'clear'],
+        ['Discord does not answer', () => { guilds[VC].fetchOne = async () => { throw discordError(0, 'timed out'); }; }, 'unsure'],
+        ['the other server cannot be reached', () => { require('./support/membership').client.guilds.cache.delete(VC); }, 'unsure']
+    ];
+    for (const [name, arrange, expected] of cases) {
+        reset();
+        arrange();
+        assert.strictEqual(await checkElsewhere(APPLICANT, VG), expected, name);
+    }
+    reset();
+    assert.strictEqual(await checkElsewhere(OWNER, VG), 'accepted', 'an owner of another server');
+});
+
+test('the waiting room reads complete member lists of every server that lets people in, or none', async () => {
+    const { memberLists, acceptedElsewhere } = applications.waitingRoomChecks;
+    addMember(VG, APPLICANT);
+    addMember(VC, STAFF, { roles: [ROLES.vcVerified] });
+    const { lists, own, failed } = await memberLists(VG);
+    assert.deepStrictEqual([...lists.keys()], [VG, VC, APP]);
+    assert.strictEqual(own, lists.get(VG).members);
+    assert.strictEqual(failed, null);
+    assert.strictEqual(acceptedElsewhere(STAFF, VG, lists), true);
+    assert.strictEqual(acceptedElsewhere(APPLICANT, VG, lists), false);
+    assert.strictEqual(acceptedElsewhere(OWNER, VG, lists), true);
+
+    reset();
+    addMember(VC, STAFF);
+    guilds[VC].memberCount = 40;
+    const short = await memberLists(VG);
+    assert.strictEqual(short.lists, null, 'a short list is no list');
+    assert.ok(short.own, 'this server\'s own list is still there, for the staff reminders');
+    assert.ok(short.failed, 'and it says which server failed');
+});
+
+test('the waiting room trusts the verified role only if it exists and admin agrees', async () => {
+    const { roleProblem, roomsFor } = applications.waitingRoomChecks;
+    await applications.refreshSettings();
+    assert.strictEqual(roleProblem(guilds[VG], 'vicegamers'), null);
+
+    sent = { verified_role_id: '970000000000000099' };
+    await applications.refreshSettings();
+    assert.match(roleProblem(guilds[VG], 'vicegamers'), /in admin is not the one the bot gives/);
+
+    sent = {};
+    await applications.refreshSettings();
+    guilds[VG].roles.cache.delete(ROLES.vgVerified);
+    assert.match(roleProblem(guilds[VG], 'vicegamers'), /not in the server any more/);
+
+    assert.deepStrictEqual(roomsFor('vicegamers', { waitingRoomChannelId: '1', applyChannelId: '2' }), ['1', '2']);
+    assert.deepStrictEqual(roomsFor('vicegamers', { waitingRoomChannelId: '', applyChannelId: '2' }), ['2']);
 });
