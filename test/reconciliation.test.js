@@ -4,6 +4,7 @@
 
 const { test, beforeEach } = require('node:test');
 const assert = require('node:assert');
+const { GatewayRateLimitError } = require('@discordjs/util');
 const {
     VG, VC, APP, ROLES, STAFF_USERS, OWNER,
     client, guilds, actions, logs,
@@ -151,6 +152,30 @@ test('a member fetch is retried once, and a retry that works is not reported', a
     assert.strictEqual(guilds[VC].listFetches, 2);
     assert.deepStrictEqual(actions, [{ grant: ROLES.vgVerified, to: USER }]);
     assert.deepStrictEqual(logTitles(), ['VG: 🔄 Reconciliation: Verified Role Corrected']);
+});
+
+test('a rate-limited member fetch waits as long as Discord asks before its retry', async t => {
+    addMember(VG, USER);
+    addMember(VC, USER, { roles: [ROLES.vcVerified] });
+    guilds[VC].fetchList = () => {
+        if (guilds[VC].listFetches === 1) {
+            throw new GatewayRateLimitError({ opcode: 8, retry_after: 24.5, meta: { guild_id: VC } }, {});
+        }
+        return new Map(guilds[VC].roster);
+    };
+
+    const delays = [];
+    const realSetTimeout = setTimeout;
+    t.mock.method(globalThis, 'setTimeout', (fn, ms) => {
+        delays.push(ms);
+        return realSetTimeout(fn, 0);
+    });
+
+    await runReconciliation();
+
+    assert.strictEqual(guilds[VC].listFetches, 2);
+    assert.ok(delays.includes(25500), `waited ${delays.join(', ')}`);
+    assert.deepStrictEqual(actions, [{ grant: ROLES.vgVerified, to: USER }]);
 });
 
 test('a server whose member fetch keeps failing is skipped with a log, and the others still run', async () => {
