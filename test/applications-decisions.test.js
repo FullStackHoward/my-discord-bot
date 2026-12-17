@@ -27,7 +27,7 @@ function application(overrides = {}) {
 
 function harness({ app = application(), inServer = true, verified = false, refused = null, slow = false,
     dmFails = false, kickFails = false, roleProblem = null, roleThrows = false, applyChannel = true, roleBlocked = null,
-    slowAcknowledge = null, chat = false, chatFails = false, decidedLater = null } = {}) {
+    slowAcknowledge = null, chat = false, chatFails = false, decidedLater = null, answeredMeanwhile = null, outbox = null } = {}) {
     const events = [];
     const known = new Map(app ? [[app.id, app]] : []);
     const dmUser = { send: async payload => {
@@ -51,6 +51,8 @@ function harness({ app = application(), inServer = true, verified = false, refus
     };
     const alerts = [];
     const changedTo = [];
+    // What the outbox would keep on disk: posted once the decision is accepted.
+    const savedForLater = [];
 
     const decisions = createDecisions({
         communityOf: id => (id === GUILD ? 'vicegamers' : null),
@@ -60,7 +62,20 @@ function harness({ app = application(), inServer = true, verified = false, refus
         }),
         mainChatFor: community => (chat && community === 'vicegamers' ? CHAT : null),
         applicationFor: id => known.get(id) || null,
-        reports: { decided: report('decided'), waived: report('waived'), asked: report('asked') },
+        // With a real outbox, decisions are queued the way lib/applications/index.js does.
+        reports: {
+            decided: outbox
+                ? (one, body) => {
+                    reportsMade.push(['decided', one.id, body]);
+                    return outbox.add({
+                        kind: 'decide', person: one.discord_id, community: one.community,
+                        applicationId: one.id, path: `applications/${one.id}/decide/`, body
+                    });
+                }
+                : report('decided'),
+            waived: report('waived'),
+            asked: report('asked')
+        },
         votesFor: async () => ({ yes: 3, no: 1 }),
         isStaff: member => member.id === STAFF,
         isVerified: () => verified,
@@ -78,6 +93,13 @@ function harness({ app = application(), inServer = true, verified = false, refus
         },
         changed: one => changedTo.push(one),
         fetchUser: async () => dmUser,
+        saveForLater: outbox ? outbox.whenAccepted : (decision, saved) => {
+            if (answeredMeanwhile) return false;
+            savedForLater.push(saved);
+            void decision.then(final => (final?.outcome === 'ok' ? decisions.announceSaved(saved) : null));
+            return true;
+        },
+        getGuild: async community => (community === 'vicegamers' ? guild : null),
         apiWaitMs: 20
     });
 
@@ -132,7 +154,7 @@ function harness({ app = application(), inServer = true, verified = false, refus
     }
 
     const last = replies => replies[replies.length - 1][1].content;
-    return { decisions, events, reportsMade, alerts, changedTo, press, last, known };
+    return { decisions, events, reportsMade, alerts, changedTo, press, last, known, savedForLater };
 }
 
 test('decision ids are recognised and nothing else is', () => {
@@ -484,6 +506,113 @@ test('a decision the website refuses after a slow answer is never announced', as
     accept({ outcome: 'ok' });
     await new Promise(resolve => setTimeout(resolve, 5));
     assert.ok(ok.events.some(one => one[1] === CHAT), 'posted once the website accepted it');
+});
+
+test('a main chat post waiting for the website is saved with the decision', async () => {
+    const h = harness({ chat: true, slow: true });
+    const p = h.press('app:approve-yes:7', { ephemeralMessage: true });
+    await p.run();
+    assert.deepStrictEqual(h.savedForLater, [{
+        kind: 'announce', community: 'vicegamers', person: APPLICANT,
+        content: `🎉 Please welcome <@${APPLICANT}>, the newest member of Vice Gamers!`
+    }]);
+    assert.equal(h.events.some(one => one[1] === CHAT), false);
+
+    // As the outbox hands it back after a restart: posted, mentioning only them.
+    assert.equal(await h.decisions.announceSaved(h.savedForLater[0]), true);
+    const posted = h.events.find(one => one[1] === CHAT);
+    assert.equal(posted[2], `🎉 Please welcome <@${APPLICANT}>, the newest member of Vice Gamers!`);
+    assert.deepStrictEqual(posted[3], { parse: [], users: [APPLICANT] });
+});
+
+test('a saved main chat post that does not make sense is not posted', async () => {
+    const h = harness({ chat: true });
+    const warn = console.warn;
+    console.warn = () => {};
+    try {
+        assert.equal(await h.decisions.announceSaved(null), null);
+        assert.equal(await h.decisions.announceSaved({ kind: 'other', community: 'vicegamers', person: APPLICANT, content: 'x' }), null);
+        assert.equal(await h.decisions.announceSaved({ kind: 'announce', community: 'vicegamers', person: 'everyone', content: 'x' }), null);
+        assert.equal(await h.decisions.announceSaved({ kind: 'announce', community: 'vicecreators', person: APPLICANT, content: 'x' }), null, 'no main chat there');
+    } finally {
+        console.warn = warn;
+    }
+    assert.equal(h.events.some(one => one[0] === 'channel'), false);
+});
+
+test('a website answer that comes while the role is given is used at once', async () => {
+    let accept;
+    const h = harness({ chat: true, answeredMeanwhile: true, decidedLater: new Promise(resolve => { accept = resolve; }) });
+    const p = h.press('app:approve-yes:7', { ephemeralMessage: true });
+    setTimeout(() => accept({ outcome: 'ok' }), 40);
+    await p.run();
+    assert.ok(h.events.some(one => one[1] === CHAT), 'posted');
+    assert.doesNotMatch(h.last(p.replies), /once the website confirms/);
+});
+
+test('with the real outbox, a post waiting for the website survives a restart, for approve and deny', async () => {
+    const { createOutbox } = require('../lib/applications/outbox');
+    const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'decisions-outbox-'));
+    const file = path.join(dir, 'outbox.json');
+    const quiet = { warn: console.warn, error: console.error };
+    console.warn = () => {};
+    try {
+        for (const [action, values, expected] of [
+            ['app:approve-yes:7', {}, `🎉 Please welcome <@${APPLICANT}>, the newest member of Vice Gamers!`],
+            ['app:deny-form:7', { reason: 'Too new <@&1> @everyone' }, `<@${APPLICANT}>'s application to Vice Gamers was not accepted.\n**Reason:** Too new <@&1> @everyone`]
+        ]) {
+            fs.rmSync(file, { force: true });
+            // The API is down: nothing it is sent gets through.
+            const down = createOutbox({
+                file, send: async () => ({ outcome: 'unavailable', reason: 'down' }),
+                tellRefused: async () => true, alertStaff: async () => {}, followUp: () => assert.fail('not before the restart')
+            });
+            const h = harness({ chat: true, outbox: down });
+            const p = h.press(action, { values, ephemeralMessage: true });
+            await p.run();
+            down.stop();
+            assert.match(h.last(p.replies), /It will be posted in the main chat once the website confirms\./, action);
+            assert.equal(h.events.some(one => one[1] === CHAT), false, action);
+            assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).writes[0].followUp.content, expected, action);
+
+            // The restart: a new bot reads the file, and the API is back.
+            const back = createOutbox({
+                file, send: async () => ({ outcome: 'ok' }),
+                tellRefused: async () => true, alertStaff: async () => {}, followUp: saved => h.decisions.announceSaved(saved)
+            });
+            back.start();
+            await new Promise(resolve => setTimeout(resolve, 20));
+            back.stop();
+            const posted = h.events.filter(one => one[1] === CHAT);
+            assert.equal(posted.length, 1, action);
+            assert.equal(posted[0][2], expected, action);
+            assert.deepStrictEqual(posted[0][3], { parse: [], users: [APPLICANT] }, action);
+        }
+    } finally {
+        Object.assign(console, quiet);
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('a press never waits on the website for the main chat post', async () => {
+    const h = harness({ chat: true, slow: true, answeredMeanwhile: true });
+    const errors = console.error;
+    console.error = () => {};
+    const started = Date.now();
+    try {
+        const p = h.press('app:approve-yes:7', { ephemeralMessage: true });
+        await p.run();
+        assert.match(h.last(p.replies), /It could not be posted in the main chat\./);
+    } finally {
+        console.error = errors;
+    }
+    assert.ok(Date.now() - started < 3000);
+    assert.equal(h.events.some(one => one[1] === CHAT), false);
+});
+
+test('the decisions cannot be set up without a way to keep main chat posts', () => {
+    const { createDecisions: make } = require('../lib/applications/decisions');
+    assert.throws(() => make({}), /saveForLater and getGuild/);
 });
 
 test('staff are told when the main chat post fails', async () => {

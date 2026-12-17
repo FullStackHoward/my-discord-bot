@@ -61,6 +61,40 @@ test('without the secret nothing is read, sent or started', async () => {
     assert.deepStrictEqual([calls, fs.readdirSync(DIR)], [[], []]);
 });
 
+// Before any other report, because the outbox reads its file once, on the first report.
+test('a main chat post saved with a decision before a restart is posted once the website accepts it', async () => {
+    const { SERVER_CONFIGS } = require('../lib/config');
+    const before = SERVER_CONFIGS[VG].motw;
+    const CHAT = '980000000000000009';
+    const content = `🎉 Please welcome <@${APPLICANT}>, the newest member of Vice Gamers!`;
+    fs.writeFileSync(path.join(DIR, 'applications-outbox.json'), JSON.stringify({
+        writes: [{
+            id: 1, kind: 'decide', person: APPLICANT, community: 'vicegamers', applicationId: 12,
+            path: 'applications/12/decide/', body: { decision: 'approved', decided_by: STAFF }, queuedAt: Date.now(),
+            followUp: { kind: 'announce', community: 'vicegamers', person: APPLICANT, content }
+        }],
+        refusals: [],
+        lastAlertAt: null
+    }));
+    const posted = [];
+    guilds[VG].channels.fetch = async id => {
+        if (id !== CHAT) throw discordError(10003, 'Unknown Channel');
+        return { send: async payload => { posted.push(payload); } };
+    };
+    try {
+        SERVER_CONFIGS[VG].motw = { roleId: '', channelId: CHAT };
+        // Any report reads the file and sends what was waiting first.
+        await applications.reports.joined({ id: 13, community: 'vicegamers', discord_id: '970000000000000004' });
+        await settle();
+    } finally {
+        SERVER_CONFIGS[VG].motw = before;
+    }
+    assert.deepStrictEqual(calls.map(call => call[0]), ['applications/12/decide/', 'applications/13/joined/']);
+    assert.strictEqual(posted.length, 1);
+    assert.strictEqual(posted[0].content, content);
+    assert.deepStrictEqual(posted[0].allowedMentions, { parse: [], users: [APPLICANT] });
+});
+
 test('each report goes to its own address with what the API expects', async () => {
     const { reports } = applications;
     await reports.joined(application);
