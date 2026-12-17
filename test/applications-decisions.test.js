@@ -15,6 +15,7 @@ const STAFF = '200000000000000002';
 const MEMBER = '300000000000000003';
 const APPLICANT = '400000000000000004';
 const APPLY_CHANNEL = '500000000000000005';
+const CHAT = '500000000000000008';
 
 function application(overrides = {}) {
     return {
@@ -26,7 +27,7 @@ function application(overrides = {}) {
 
 function harness({ app = application(), inServer = true, verified = false, refused = null, slow = false,
     dmFails = false, kickFails = false, roleProblem = null, roleThrows = false, applyChannel = true, roleBlocked = null,
-    slowAcknowledge = null } = {}) {
+    slowAcknowledge = null, chat = false, chatFails = false, decidedLater = null } = {}) {
     const events = [];
     const known = new Map(app ? [[app.id, app]] : []);
     const dmUser = { send: async payload => {
@@ -45,6 +46,7 @@ function harness({ app = application(), inServer = true, verified = false, refus
     const report = kind => (one, body) => {
         reportsMade.push([kind, one.id, body]);
         events.push(['report', kind]);
+        if (decidedLater && kind === 'decided') return decidedLater;
         return slow ? new Promise(() => {}) : Promise.resolve(answer);
     };
     const alerts = [];
@@ -53,7 +55,10 @@ function harness({ app = application(), inServer = true, verified = false, refus
     const decisions = createDecisions({
         communityOf: id => (id === GUILD ? 'vicegamers' : null),
         label: () => 'Vice Gamers',
-        settingsFor: () => ({ applyUrl: 'https://vicegamers.example/apply', applyChannelId: applyChannel ? APPLY_CHANNEL : '' }),
+        settingsFor: () => ({
+            applyUrl: 'https://vicegamers.example/apply', applyChannelId: applyChannel ? APPLY_CHANNEL : '',
+            chatChannelId: chat ? CHAT : ''
+        }),
         applicationFor: id => known.get(id) || null,
         reports: { decided: report('decided'), waived: report('waived'), asked: report('asked') },
         votesFor: async () => ({ yes: 3, no: 1 }),
@@ -87,7 +92,10 @@ function harness({ app = application(), inServer = true, verified = false, refus
         },
         channels: {
             fetch: async id => ({
-                send: async payload => events.push(['channel', id, payload.content, payload.allowedMentions])
+                send: async payload => {
+                    if (id === CHAT && chatFails) throw new Error('Missing Access');
+                    events.push(['channel', id, payload.content, payload.allowedMentions]);
+                }
             })
         }
     };
@@ -393,6 +401,96 @@ test('an empty question is refused', async () => {
     await p.run();
     assert.match(h.last(p.replies), /Type a question/);
     assert.deepEqual(h.reportsMade, []);
+});
+
+// ---- The main chat ---------------------------------------------------------------
+
+test('an approval is announced in the main chat, mentioning them', async () => {
+    const h = harness({ chat: true });
+    let p = h.press('app:approve:7');
+    await p.run();
+    assert.match(p.replies[0][1].content, /welcomed in the main chat/);
+
+    p = h.press('app:approve-yes:7', { ephemeralMessage: true });
+    await p.run();
+    const post = h.events.find(one => one[0] === 'channel' && one[1] === CHAT);
+    assert.equal(post[2], `🎉 Please welcome <@${APPLICANT}>, the newest member of Vice Gamers!`);
+    assert.deepEqual(post[3], { parse: [], users: [APPLICANT] });
+    assert.deepEqual(h.events.map(one => one[0]), ['report', 'role', 'dm', 'channel']);
+});
+
+test('a denial is announced in the main chat, with the reason if there is one', async () => {
+    let h = harness({ chat: true });
+    let p = h.press('app:deny:7');
+    await p.run();
+    assert.equal(p.replies[0][1].components[0].components[0].label, 'Reason, shown to them and in main chat');
+    assert.ok(p.replies[0][1].components[0].components[0].label.length <= 45);
+
+    p = h.press('app:deny-form:7', { values: { reason: 'Under 18 @everyone', note: 'private words' } });
+    await p.run();
+    const post = h.events.find(one => one[0] === 'channel' && one[1] === CHAT);
+    assert.equal(post[2], `<@${APPLICANT}>'s application to Vice Gamers was not accepted.\n**Reason:** Under 18 @everyone`);
+    assert.deepEqual(post[3], { parse: [], users: [APPLICANT] });
+    assert.doesNotMatch(JSON.stringify(h.events), /private words/);
+
+    h = harness({ chat: true });
+    p = h.press('app:deny-form:7');
+    await p.run();
+    assert.equal(h.events.find(one => one[1] === CHAT)[2], `<@${APPLICANT}>'s application to Vice Gamers was not accepted.`);
+});
+
+test('nothing goes to the main chat when it is not set, or for a refused decision', async () => {
+    let h = harness();
+    let p = h.press('app:deny:7');
+    await p.run();
+    assert.equal(p.replies[0][1].components[0].components[0].label, 'Reason, shown to the applicant');
+    p = h.press('app:approve-yes:7', { ephemeralMessage: true });
+    await p.run();
+    assert.equal(h.events.some(one => one[0] === 'channel'), false);
+
+    h = harness({ chat: true, refused: 'already_closed' });
+    p = h.press('app:deny-form:7', { values: { reason: 'no' } });
+    await p.run();
+    assert.equal(h.events.some(one => one[0] === 'channel'), false);
+
+    h = harness({ chat: true, roleThrows: true });
+    p = h.press('app:approve-yes:7', { ephemeralMessage: true });
+    await p.run();
+    assert.equal(h.events.some(one => one[0] === 'channel'), false, 'no welcome without the role');
+});
+
+test('the main chat waits for the website to accept the decision', async () => {
+    const slow = harness({ chat: true, slow: true });
+    const p = slow.press('app:deny-form:7', { values: { reason: 'no' } });
+    await p.run();
+    assert.equal(slow.events.some(one => one[1] === CHAT), false);
+    assert.match(slow.last(p.replies), /It will be posted in the main chat once the website confirms\./);
+});
+
+test('a decision the website refuses after a slow answer is never announced', async () => {
+    let answer;
+    const h = harness({ chat: true, decidedLater: new Promise(resolve => { answer = resolve; }) });
+    const p = h.press('app:deny-form:7', { values: { reason: 'no' } });
+    await p.run();
+    answer({ outcome: 'refused', status: 409, code: 'already_closed' });
+    await new Promise(resolve => setTimeout(resolve, 5));
+    assert.equal(h.events.some(one => one[1] === CHAT), false);
+
+    let accept;
+    const ok = harness({ chat: true, decidedLater: new Promise(resolve => { accept = resolve; }) });
+    const q = ok.press('app:approve-yes:7', { ephemeralMessage: true });
+    await q.run();
+    assert.equal(ok.events.some(one => one[1] === CHAT), false);
+    accept({ outcome: 'ok' });
+    await new Promise(resolve => setTimeout(resolve, 5));
+    assert.ok(ok.events.some(one => one[1] === CHAT), 'posted once the website accepted it');
+});
+
+test('staff are told when the main chat post fails', async () => {
+    const h = harness({ chat: true, chatFails: true });
+    const p = h.press('app:approve-yes:7', { ephemeralMessage: true });
+    await p.run();
+    assert.match(h.last(p.replies), /They have the verified role\. It could not be posted in the main chat\./);
 });
 
 // ---- Verified another way --------------------------------------------------------

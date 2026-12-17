@@ -395,12 +395,24 @@ People apply on ViceGamers.com and ViceCreators.com, and the Vicers API keeps th
 
 **Staff buttons.** On each open post. Anyone can see them; only staff (the bot's staff list, or the staff roles in admin) can use them, checked on every press. Every decision goes to the API first, so one someone else already made, or an application the applicant withdrew, is never acted on: staff are told instead. If the API is slow, the bot goes ahead after 8 seconds and the decision is sent when it answers.
 
-- **Approve** asks to confirm, then records the decision with the vote count and gives the verified role through the same path as `/verify`, which also verifies them in the other server they are in. The API closes their application in the other community. They get a welcome DM if their DMs are open. Refused for someone not in the server.
-- **Deny** opens a form with an optional reason, which the applicant sees, and an optional staff note. The decision is recorded, they are told by DM (with the reason and the link to apply again), then removed from the server: a kick, never a ban, so they can rejoin. `lib/applications/removal.js` is the only place the feature removes anyone, and a test checks it. The staff log gets the details.
+- **Approve** asks to confirm, then records the decision with the vote count and gives the verified role through the same path as `/verify`, which also verifies them in the other server they are in. The API closes their application in the other community. They get a welcome DM if their DMs are open, and a welcome in the main chat. Refused for someone not in the server, and refused before anything is recorded if the bot cannot give the role.
+- **Deny** opens a form with an optional reason, which the applicant sees (and members too, in the main chat), and an optional staff note, which only staff see. The decision is recorded, they are told by DM (with the reason and the link to apply again), the main chat is told who was denied and why, then they are removed from the server: a kick, never a ban, so they can rejoin. `lib/applications/removal.js` is the only place the feature removes anyone, and a test checks it. The staff log gets the details.
 - **Needs info** opens a form for a question, which the applicant sees and answers on their application page. They are pinged in the apply channel (or sent a DM if that is not set), without the question. Their answer is added to the post and the staff log.
 - Someone already verified cannot be approved or denied: their application is closed as "got in another way".
 - Anyone verified another way (`/verify`, automatic verification or the reconciliation) has their open applications in both communities closed the same way, naming the staff member for `/verify`.
 - An approved applicant who is in the server without the verified role a few minutes later is reported to staff once.
+- **The main chat** is the "main chat channel id" in admin. Blank means no welcome and no denial notice there. The posts mention the person and ping nobody else, and go up only once the API has accepted the decision, since they cannot be taken back: if the API is slow, when it answers.
+
+**Join message.** Someone who joins a main server and is not verified on joining is told what to do, in the apply channel with a mention (which they can always see) and by DM if theirs are open. The bot asks the API as they join:
+
+- Applied here: we have your application, wait until staff decide. Their application is posted at once rather than at the next sync.
+- Applied only in the other community: that application counts, since approval there lets them in here too. No apply link and no removal warning.
+- Not applied anywhere (including after a denial or withdrawal): how to apply, with the link, that someone referred by a member can say so in the waiting room, and the removal deadline while removals are on.
+- The API does not answer: a message that is true either way.
+
+The messages name the waiting room as a channel (the apply channel if no waiting room is set), never "here", since the DM copy is read by nobody but them.
+
+Nothing is sent where the apply channel is not set, nor to bots and staff. While a community is not accepting applications, only people who already applied are messaged.
 
 The bot needs, in each applications forum: View Channel, Create Posts (Send Messages), Send Messages in Threads, Embed Links, Add Reactions, Read Message History and Manage Threads. Leave "Require tags when posting" off: the bot adds no tags. Staff are told if it cannot post.
 
@@ -990,6 +1002,7 @@ vice-community-bot/
 │   │   ├── waiver.js               # Closes the applications of people verified another way
 │   │   ├── removal.js              # The one kick, for Deny and the waiting-room sweep
 │   │   ├── open-applicants.js      # Who has an open application, for activity and /purge
+│   │   ├── join.js                 # The message for someone who joins unverified
 │   │   ├── api.js                  # Every call to the API, and telling a no from no answer
 │   │   ├── settings.js             # Settings from Django admin, with a saved copy
 │   │   ├── outbox.js               # The saved queue of updates to the API
