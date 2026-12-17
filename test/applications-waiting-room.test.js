@@ -44,11 +44,24 @@ function harness({ settings = settingsWith(), file = path.join(DIR, `state-${fil
         now: T0, settings, file, sent: [], dms: [], removed: [], alerts: [], buttons: [], replies: [], edits: [],
         people: new Map(), single: null, peopleDown: false, listing: { outcome: 'ok', applications: [] },
         deciding: new Set(), elsewhere: 'clear', acceptedElsewhere: new Set(), roleProblem: null, listsDown: false,
-        channelFails: false, fetchFails: false, kickFails: false, history: [], threads: [], onDm: null
+        channelFails: false, fetchFails: false, kickFails: false, history: [], threads: [], archived: [], onDm: null,
+        lookups: 0, laterLookups: undefined
     };
     const members = new Collection();
+    // Newest first, 100 at most, older than `before`: as Discord pages a channel's history.
     const messages = id => ({
-        fetch: async () => new Collection(h.history.filter(one => one.channelId === id).map((one, n) => [`${id}-${n}`, one]))
+        fetch: async ({ limit = 50, before } = {}) => {
+            let list = h.history.map((one, n) => ({ ...one, id: `m${n}` }))
+                .filter(one => one.channelId === id)
+                .sort((a, b) => b.createdTimestamp - a.createdTimestamp);
+            if (before) list = list.slice(list.findIndex(one => one.id === before) + 1);
+            return new Collection(list.slice(0, Math.min(limit, 100)).map(one => [one.id, one]));
+        }
+    });
+    const threadsOf = id => ({
+        fetchArchived: async () => ({
+            threads: new Collection(h.archived.filter(thread => thread.parentId === id).map(thread => [thread.id, { ...thread, messages: messages(thread.id) }]))
+        })
     });
     const guild = {
         id: GUILD,
@@ -67,13 +80,14 @@ function harness({ settings = settingsWith(), file = path.join(DIR, `state-${fil
                     return {
                         id,
                         messages: messages(id),
+                        threads: threadsOf(id),
                         async send(payload) {
                             if (h.channelFails) throw discordError(50013, 'Missing Permissions');
                             h.sent.push(payload);
                         }
                     };
                 }
-                if (id === ROOM) return { id, messages: messages(id) };
+                if (id === ROOM) return { id, messages: messages(id), threads: threadsOf(id) };
                 throw discordError(10003, 'Unknown Channel');
             },
             fetchActiveThreads: async () => ({
@@ -118,9 +132,13 @@ function harness({ settings = settingsWith(), file = path.join(DIR, `state-${fil
         guildOf: () => GUILD,
         label: () => 'Vice Gamers',
         getGuild: async () => guild,
-        memberLists: async () => (h.listsDown ? null : new Map([[GUILD, { guild, members }]])),
+        memberLists: async () => (h.listsDown ? { lists: null, own: members, failed: 'Vice Creators' } : { lists: new Map([[GUILD, { guild, members }]]), own: members, failed: null }),
         settingsFor: () => h.settings,
         findPeople: async ids => {
+            h.lookups++;
+            if (h.laterLookups !== undefined && h.lookups >= h.laterLookupsFrom) {
+                return h.laterLookups === null ? new Map() : new Map(ids.map(id => [id, h.laterLookups]));
+            }
             if (h.peopleDown) return new Map();
             if (ids.length === 1 && h.single) return new Map([[ids[0], h.single]]);
             return new Map(ids.filter(id => h.people.has(id)).map(id => [id, h.people.get(id)]));
@@ -150,6 +168,9 @@ function harness({ settings = settingsWith(), file = path.join(DIR, `state-${fil
         await h.room.run();
     };
     h.titles = () => h.alerts.map(alert => alert.title);
+    // From the lookup after the next one on, the API answers this (null: does not answer).
+    // The next one is the run's own; the ones after it are those just before a removal.
+    h.answerLater = (person, skip = 1) => { h.laterLookups = person; h.laterLookupsFrom = h.lookups + 1 + skip; };
     h.mentioned = () => h.sent.flatMap(payload => payload.allowedMentions.users);
     h.press = async ({ customId, staff = true } = {}) => {
         const presser = h.add(STAFF, { roles: staff ? [STAFF_ROLE, VERIFIED] : [VERIFIED] });
@@ -288,7 +309,7 @@ test('with removals on, the reminder gives the time, and they are removed then',
     await h.at(24);
     assert.deepEqual(h.removed.map(one => one[0]), [A]);
     assert.match(h.removed[0][1], /No application within 24 hours/);
-    assert.match(h.dms.at(-1)[1], /You were removed from Vice Gamers because you had not applied in time.*https:\/\/vicegamers\.example\/apply\//);
+    assert.match(h.dms.at(-1)[1], /You are being removed from Vice Gamers because you have not applied in time.*https:\/\/vicegamers\.example\/apply\//);
     assert.ok(h.titles().includes('👋 Removed From the Waiting Room'));
 });
 
@@ -464,6 +485,45 @@ test('a post made while the bot was not listening is found before anyone is remo
     }
 });
 
+test('a missed post is found behind many later messages and in archived threads', async () => {
+    const chatter = (h, from, count) => {
+        for (let n = 0; n < count; n++) h.history.push({ channelId: ROOM, author: { id: B, bot: false }, createdTimestamp: from + n * 1000, system: false });
+    };
+    {
+        const h = harness({ settings: settingsWith({ kicksOn: true }) });
+        h.add(A); h.person(A);
+        await h.at(0);
+        await h.at(8);
+        h.history.push({ channelId: ROOM, author: { id: A, bot: false }, createdTimestamp: T0 + 20 * HOUR, system: false });
+        chatter(h, T0 + 21 * HOUR, 250);
+        await h.at(24);
+        assert.deepEqual(h.removed, [], 'behind 250 later messages');
+        assert.ok(!h.titles().includes('⚠️ Waiting Room Removals Paused'), 'found, not given up on');
+        await h.at(28);
+        assert.equal(h.sent.length, 2, 'their clock restarted at the post');
+    }
+    {
+        const h = harness({ settings: settingsWith({ kicksOn: true }) });
+        h.add(A); h.person(A);
+        await h.at(0);
+        await h.at(8);
+        h.archived.push({ id: '830000000000000098', parentId: ROOM, archiveTimestamp: T0 + 22 * HOUR });
+        h.history.push({ channelId: '830000000000000098', author: { id: A, bot: false }, createdTimestamp: T0 + 20 * HOUR, system: false });
+        await h.at(24);
+        assert.deepEqual(h.removed, [], 'in a thread archived since');
+    }
+    {
+        const h = harness({ settings: settingsWith({ kicksOn: true }) });
+        h.add(A); h.person(A);
+        await h.at(0);
+        await h.at(8);
+        chatter(h, T0 + 9 * HOUR, 2100);
+        await h.at(24);
+        assert.deepEqual(h.removed, [], 'too much to read back to the warning');
+        assert.ok(h.titles().includes('⚠️ Waiting Room Removals Paused'));
+    }
+});
+
 test('if the waiting room cannot be read, nobody is removed', async () => {
     const h = harness({ settings: settingsWith({ kicksOn: true }) });
     h.add(A); h.person(A);
@@ -479,8 +539,11 @@ test('if the waiting room cannot be read, nobody is removed', async () => {
 
 test('just before a removal, the API, the other servers and Discord are asked again', async () => {
     const cases = [
-        ['has applied since', h => { h.single = { ...h.people.get(A), has_open_application: true }; }],
-        ['the API does not answer', h => { h.single = undefined; h.peopleDown = true; }],
+        ['has applied since the run looked', h => h.answerLater({ ...h.people.get(A), has_open_application: true })],
+        ['the API does not answer just before', h => h.answerLater(null)],
+        ['applied during the DM', h => h.answerLater({ ...h.people.get(A), has_open_application: true }, 2)],
+        ['the API stops answering during the DM', h => h.answerLater(null, 2)],
+        ['posted in the waiting room during the DM', h => { h.onDm = () => h.post(A); }],
         ['let in elsewhere', h => { h.elsewhere = 'accepted'; }],
         ['another server cannot be checked', h => { h.elsewhere = 'unsure'; }],
         ['Discord will not say whether they are here', h => { h.fetchFails = true; }],
@@ -497,6 +560,26 @@ test('just before a removal, the API, the other servers and Discord are asked ag
         await h.at(24);
         assert.deepEqual(h.removed, [], name);
     }
+});
+
+test('the removal DM goes out once, after every check but those that can change while it does', async () => {
+    const h = harness({ settings: settingsWith({ kicksOn: true }) });
+    h.add(A); h.person(A);
+    await h.at(0);
+    await h.at(8);
+    h.elsewhere = 'unsure';
+    await h.at(24);
+    assert.equal(h.dms.length, 1, 'only the reminder: no removal DM when another server could not be checked');
+    h.elsewhere = 'clear';
+    h.answerLater({ ...h.people.get(A), has_open_application: true }, 2);
+    await h.at(24.2);
+    assert.match(h.dms.at(-1)[1], /^You are being removed/);
+    assert.deepEqual(h.removed, []);
+    h.laterLookups = undefined;
+    await h.at(24.4);
+    assert.equal(h.removed.length, 1);
+    assert.equal(h.dms.filter(dm => /being removed/.test(dm[1])).length, 1, 'not told twice');
+    assert.match(h.alerts.find(alert => alert.title === '👋 Removed From the Waiting Room').description, /Told by DM on an earlier try/);
 });
 
 test('someone the bot cannot remove is reported once and tried again a day later', async () => {
@@ -523,7 +606,7 @@ test('a kick that fails is not tried again every run', async () => {
     await h.at(24);
     await h.at(24.2);
     await h.at(30);
-    assert.equal(h.dms.filter(dm => /You were removed/.test(dm[1])).length, 1);
+    assert.equal(h.dms.filter(dm => /You are being removed/.test(dm[1])).length, 1);
 });
 
 // ---- The cap -------------------------------------------------------------------------------
@@ -562,6 +645,62 @@ test('more than 10 due at once: nobody is removed until staff press the button',
     assert.match((await h.press({ customId: held.button.customId }))[0], /out of date/, 'one press only');
 });
 
+test('held removals stay held when fewer are due, until staff press the button', async () => {
+    const h = harness({ settings: settingsWith({ kicksOn: true }) });
+    const ids = Array.from({ length: 11 }, (_, n) => `85000000000000${String(n).padStart(4, '0')}`);
+    for (const id of ids) { h.add(id); h.person(id); }
+    for (let n = 0; n < 20; n++) h.add(`86000000000000${String(n).padStart(4, '0')}`, { roles: [VERIFIED] });
+    await h.at(0);
+    await h.at(8);
+    await h.at(24);
+    assert.equal(h.buttons.length, 1);
+
+    h.people.set(ids[0], { ...h.people.get(ids[0]), has_open_application: true });
+    await h.at(24.2);
+    await h.at(30.5);
+    assert.deepEqual(h.removed, [], 'ten due is not a reason to go ahead without the button');
+    assert.equal(h.buttons.length, 1, 'the button already covers them');
+
+    await h.press();
+    assert.equal(h.removed.length, 10);
+    assert.ok(!h.removed.some(one => one[0] === ids[0]));
+});
+
+test('a held list nobody is due from any more is dropped', async () => {
+    const h = harness({ settings: settingsWith({ kicksOn: true }) });
+    const ids = Array.from({ length: 11 }, (_, n) => `85000000000000${String(n).padStart(4, '0')}`);
+    for (const id of ids) { h.add(id); h.person(id); }
+    for (let n = 0; n < 20; n++) h.add(`86000000000000${String(n).padStart(4, '0')}`, { roles: [VERIFIED] });
+    await h.at(0);
+    await h.at(8);
+    await h.at(24);
+    for (const id of ids) h.people.set(id, { ...h.people.get(id), has_open_application: true });
+    await h.at(24.2);
+    assert.match((await h.press())[0], /out of date/);
+    h.add(A, { joined: T0 + 30 * HOUR }); h.person(A);
+    await h.at(30);
+    await h.at(38);
+    await h.at(54);
+    assert.deepEqual(h.removed.map(one => one[0]), [A], 'one due later is removed as usual');
+});
+
+test('a long list of removals goes in a file', async () => {
+    const h = harness({ settings: settingsWith({ kicksOn: true }) });
+    const ids = Array.from({ length: 25 }, (_, n) => `85000000000000${String(n).padStart(4, '0')}`);
+    for (const id of ids) { h.add(id); h.person(id); }
+    for (let n = 0; n < 30; n++) h.add(`86000000000000${String(n).padStart(4, '0')}`, { roles: [VERIFIED] });
+    await h.at(0);
+    await h.at(8);
+    await h.at(8.2);
+    await h.at(24.2);
+    await h.press();
+    assert.equal(h.removed.length, 25);
+    const log = h.alerts.find(alert => alert.title === '👋 Removed From the Waiting Room');
+    assert.ok(log.description.length < 4096);
+    assert.match(log.description, /…and 5 more, in the attached list\./);
+    assert.equal(log.files[0].attachment.toString().trim().split('\n').length, 25);
+});
+
 // ---- Pauses -------------------------------------------------------------------------------
 
 test('while the settings are old, nothing happens; a long outage restarts the clock', async () => {
@@ -590,6 +729,42 @@ test('while applications are closed, nobody is reminded or removed', async () =>
     assert.deepEqual(h.titles(), []);
 });
 
+test('closing applications voids warnings: reopening gives everybody their full time again', async () => {
+    const h = harness({ settings: settingsWith({ kicksOn: true }) });
+    h.add(A); h.person(A);
+    await h.at(0);
+    await h.at(8);
+    assert.equal(h.sent.length, 1);
+    // Closed by switching off the questions: opened_at does not change.
+    h.settings = settingsWith({ accepting: false, remindersOn: false, kicksOn: false });
+    await h.at(9);
+    await h.at(29);
+    h.settings = settingsWith({ kicksOn: true });
+    await h.at(30);
+    assert.deepEqual(h.removed, []);
+    await h.at(37.9);
+    assert.equal(h.sent.length, 1);
+    await h.at(38);
+    assert.equal(h.sent.length, 2, 'reminded and warned again');
+    await h.at(53.9);
+    assert.deepEqual(h.removed, []);
+    await h.at(54);
+    assert.equal(h.removed.length, 1);
+});
+
+test('reopening restarts the clock in the report too, while reminders are off', async () => {
+    const h = harness({ settings: settingsWith({ remindersOn: false }) });
+    h.add(A); h.person(A);
+    await h.at(0);
+    h.settings = settingsWith({ accepting: false, remindersOn: false });
+    await h.at(9);
+    h.settings = settingsWith({ remindersOn: false });
+    await h.at(30);
+    const report = h.alerts.at(-1);
+    assert.equal(report.title, '📋 Waiting Room Report', 'reopening is a change staff hear about');
+    assert.ok(report.fields.find(field => field.name.startsWith('Over the time limit (0)')), 'nobody could apply while closed');
+});
+
 test('a verified role that cannot be trusted pauses everything, and staff are told', async () => {
     const h = harness({ settings: settingsWith({ kicksOn: true }) });
     h.add(A); h.person(A);
@@ -616,13 +791,19 @@ test('more than half the server looking unverified pauses everything', async () 
     assert.match(h.alerts[0].description, /6 of the 10/);
 });
 
-test('an incomplete member list means the run is skipped', async () => {
-    const h = harness({ settings: settingsWith({ kicksOn: true }) });
+test('an incomplete member list pauses the waiting room, and staff are told which', async () => {
+    const h = harness({ settings: settingsWith({ kicksOn: true, forumChannelId: '830000000000000010' }) });
     h.add(A); h.person(A);
     await h.at(0);
     h.listsDown = true;
+    h.listing = { outcome: 'ok', applications: [{ id: 1, discord_id: A, open: true, status: 'submitted', thread_id: '870000000000000001', posted_at: new Date(T0).toISOString(), post_removed_at: null, stale: false }] };
     await h.at(8);
+    await h.at(13.9);
     assert.deepEqual(h.sent, []);
+    assert.deepEqual(h.titles().filter(title => title === '⚠️ Waiting Room Paused'), ['⚠️ Waiting Room Paused'], 'once, not every run');
+    assert.match(h.alerts.find(alert => alert.title === '⚠️ Waiting Room Paused').description, /Vice Creators/);
+    await h.at(24);
+    assert.ok(h.titles().includes('⏳ Applications Waiting for a Decision'), 'staff reminders go on with this server\'s own list');
 });
 
 // ---- Restarts --------------------------------------------------------------------------------
@@ -689,6 +870,22 @@ test('staff are reminded about applications waiting a day, then daily, even whil
     assert.equal(h.titles().length, 1, 'an outage does not make it repeat early');
     await h.at(48);
     assert.equal(h.titles().length, 2);
+});
+
+test('with more than 25 waiting, each is named in turn', async () => {
+    const h = harness({ settings: settingsWith({ forumChannelId: '830000000000000010' }) });
+    const applications = [];
+    for (let n = 1; n <= 30; n++) {
+        const id = `85000000000000${String(n).padStart(4, '0')}`;
+        h.add(id, { roles: [VERIFIED] });
+        applications.push({ id: n, discord_id: id, open: true, status: 'submitted', thread_id: `8700000000000${String(n).padStart(5, '0')}`, posted_at: new Date(T0).toISOString(), post_removed_at: null, stale: false });
+    }
+    h.listing = { outcome: 'ok', applications };
+    await h.at(24);
+    await h.at(48);
+    const named = new Set(h.alerts.filter(alert => alert.title.startsWith('⏳')).flatMap(alert => [...alert.description.matchAll(/#(\d+),/g)].map(match => match[1])));
+    assert.equal(named.size, 30);
+    assert.match(h.alerts[0].description, /…and 5 more, named in the next reminder/);
 });
 
 test('the button is recognised only by its own name', () => {

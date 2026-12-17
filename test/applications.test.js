@@ -169,8 +169,10 @@ test('the waiting room reads complete member lists of every server that lets peo
     const { memberLists, acceptedElsewhere } = applications.waitingRoomChecks;
     addMember(VG, APPLICANT);
     addMember(VC, STAFF, { roles: [ROLES.vcVerified] });
-    const lists = await memberLists(VG);
+    const { lists, own, failed } = await memberLists(VG);
     assert.deepStrictEqual([...lists.keys()], [VG, VC, APP]);
+    assert.strictEqual(own, lists.get(VG).members);
+    assert.strictEqual(failed, null);
     assert.strictEqual(acceptedElsewhere(STAFF, VG, lists), true);
     assert.strictEqual(acceptedElsewhere(APPLICANT, VG, lists), false);
     assert.strictEqual(acceptedElsewhere(OWNER, VG, lists), true);
@@ -178,7 +180,10 @@ test('the waiting room reads complete member lists of every server that lets peo
     reset();
     addMember(VC, STAFF);
     guilds[VC].memberCount = 40;
-    assert.strictEqual(await memberLists(VG), null, 'a short list is no list');
+    const short = await memberLists(VG);
+    assert.strictEqual(short.lists, null, 'a short list is no list');
+    assert.ok(short.own, 'this server\'s own list is still there, for the staff reminders');
+    assert.ok(short.failed, 'and it says which server failed');
 });
 
 test('the waiting room trusts the verified role only if it exists and admin agrees', async () => {
