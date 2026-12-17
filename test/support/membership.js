@@ -124,11 +124,14 @@ function makeGuild(id, name, roleIds) {
         },
         members: {
             me: { roles: { highest: { position: 10 } } },
-            async fetch(userId) {
-                if (userId === undefined) {
+            async fetch(wanted) {
+                if (wanted === undefined) {
                     guild.listFetches++;
                     return guild.fetchList ? guild.fetchList() : new Map(guild.roster);
                 }
+                // fetch({ user, force }) asks Discord rather than the cache.
+                const userId = typeof wanted === 'object' ? wanted.user : wanted;
+                if (typeof wanted === 'object' && wanted.force) guild.forcedFetches = (guild.forcedFetches || 0) + 1;
 
                 if (guild.fetchOne) return guild.fetchOne(userId);
                 if (guild.roster.has(userId)) return guild.roster.get(userId);

@@ -227,6 +227,11 @@ client.on('guildMemberUpdate', lobby.handleGuildMemberUpdate);
 // match they are in rather than waiting for their next presence event.
 client.on('guildMemberUpdate', radar.handleGuildMemberUpdate);
 
+// The applications waiting room: a post there restarts the poster's removal clock, and
+// somebody who leaves is forgotten.
+client.on('messageCreate', applications.handleWaitingRoomMessage);
+client.on('guildMemberRemove', applications.handleWaitingRoomMemberRemove);
+
 // Votes on application posts. A removal of all reactions, or of one emoji, is a removal too.
 client.on('messageReactionAdd', applications.handleReaction);
 client.on('messageReactionRemove', applications.handleReaction);
