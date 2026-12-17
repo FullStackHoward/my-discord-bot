@@ -560,3 +560,36 @@ test('somebody with an open application is exempt from activity labels and purge
         setOpenApplicants(VG, []);
     }
 });
+
+test('somebody who joins a main server unverified is passed on for the join message', async () => {
+    const { setJoinListener } = require('../lib/verification');
+    const joined = [];
+    setJoinListener(member => joined.push([member.guild.id, member.id]));
+    try {
+        await handleGuildMemberAdd(addMember(VG, USER));
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepStrictEqual(joined, [[VG, USER]]);
+
+        // Not when they are verified on joining, nor in the Application Server.
+        joined.length = 0;
+        addMember(VC, '930000000000000009', { roles: [ROLES.vcVerified] });
+        await handleGuildMemberAdd(addMember(VG, '930000000000000009'));
+        await handleGuildMemberAdd(addMember(APP, '930000000000000010'));
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepStrictEqual(joined, []);
+    } finally {
+        setJoinListener(null);
+    }
+});
+
+test('a join message that fails does not affect the join', async () => {
+    const { setJoinListener } = require('../lib/verification');
+    setJoinListener(async () => { throw new Error('boom'); });
+    try {
+        await handleGuildMemberAdd(addMember(VG, USER));
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepStrictEqual(logTitles(), ['VG: 📥 Member Joined']);
+    } finally {
+        setJoinListener(null);
+    }
+});

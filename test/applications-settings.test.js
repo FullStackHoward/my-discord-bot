@@ -107,7 +107,8 @@ test('settings that cannot be right are not used', async () => {
     for (const wrong of [
         { kicks_on: 'false' }, { accepting: undefined }, { kick_hours: 0 }, { kick_hours: '24' }, { kick_hours: null },
         { verified_role_id: 100000000000000001 }, { forum_channel_id: 'general' }, { forum_channel_id: null },
-        { staff_role_ids: '1' }, { staff_role_ids: [1] }, { opened_at: 'now' }, { apply_url: 'http://x.test' }
+        { staff_role_ids: '1' }, { staff_role_ids: [1] }, { opened_at: 'now' }, { apply_url: 'http://x.test' },
+        { chat_channel_id: 'chat' }, { chat_channel_id: null }
     ]) {
         const name = Object.keys(wrong)[0];
         assert.deepStrictEqual(parseSettings(section(wrong)), { problem: `the API sent an unusable ${name}` });
@@ -158,4 +159,9 @@ test('staff are told even if the copy says closed, or there never was one: appli
     clock += 120 * MINUTE;
     await never.refresh();
     assert.strictEqual(alerts.length, 2);
+});
+
+test('the main chat channel is blank when an older API leaves it out', () => {
+    assert.strictEqual(parseSettings(section()).settings.chatChannelId, '');
+    assert.strictEqual(parseSettings(section({ chat_channel_id: ID })).settings.chatChannelId, ID);
 });
