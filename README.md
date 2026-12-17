@@ -14,7 +14,9 @@ The bot is configured for three Discord servers:
 
 - **Vice Gamers** — 25+ gaming community
 - **Vice Creators** — 25+ creative community for artists, developers, musicians, and writers
-- **Application Server** — Entry point where prospective members apply to join the Vice Community
+- **Application Server** — Where prospective members used to apply. People now apply on
+  https://vicegamers.com/apply/ and https://vicecreators.com/apply/, then join the server
+  and wait in its waiting room. The Application Server code below stays until it is removed.
 
 ---
 
@@ -223,7 +225,10 @@ ACTIVITY_NEW_MEMBER_GRACE_DAYS=14
 ACTIVITY_VOICE_MIN_MINUTES=5
 ACTIVITY_LOG_INDIVIDUAL_MAX=10
 ACTIVITY_IGNORED_CHANNELS=
-PURGE_REAPPLY_URL=https://discord.vicers.net
+# Optional. Where the /purge DM sends people to apply again. Leave it blank so each
+# server uses its own application page (see "Inactive Purge"). A value here is used for
+# both servers.
+PURGE_REAPPLY_URL=
 
 # Activity exception roles. Holding any of these exempts a member from activity labeling
 # entirely, like staff. All optional; each role belongs to exactly one server and is only
@@ -641,10 +646,18 @@ Nothing is removed without an explicit confirmation:
    processed. The `send_dm` option on `/purge` is **required**, so whether to DM is an
    explicit decision on every run rather than a default that can be forgotten — and it needs
    no restart or config change. The preview always states which way it is set.
+   The DM links the application page of the server they were removed from: that
+   community's `apply_url` in admin, otherwise https://vicegamers.com/apply/ or
+   https://vicecreators.com/apply/. A `PURGE_REAPPLY_URL` that is set overrides both servers
+   with whatever it says, so leave it blank.
 
 **By design there is no automatic removal anywhere in this feature:** no timer, flag,
 env var, or startup path can trigger a purge or skip the confirmation, and a bot restart
 mid-purge does not resume it. Holding the Inactive role is a label and nothing more.
+
+Outside the Application Server features, `/purge` is one of only two code paths that remove
+a member from a main server. The other is `lib/applications/removal.js`, used by Deny and,
+while its removals are switched on, the waiting room (see "Applications").
 
 Related commands, both owner-only:
 
