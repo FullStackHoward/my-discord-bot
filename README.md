@@ -109,7 +109,7 @@ npm install
 
 ### Environment Variables
 
-Create a `.env` file in the root of the project:
+Create a `.env` file at `~/.config/vice-verify-bot/.env`, in the home folder of the user the bot runs as. It is the only file read; a `.env` in the project folder is ignored:
 
 ```
 BOT_TOKEN=your-bot-token-here
@@ -141,6 +141,9 @@ APP_STAFF_ROLE_1=
 APP_STAFF_USER_1=
 APP_CHAT=
 APP_SUBMIT_CHANNEL=
+# Both are on unless set to false. See "Application Server Switches".
+APP_SWEEP_ENABLED=true
+APP_VERIFICATION_SOURCE_ENABLED=true
 
 # Subscription tier roles (Vicer+, Vicer++, Super Vicer). Per server, not synced between
 # servers. They identify subscribers for the Active/Inactive exemption and /purge.
@@ -352,6 +355,19 @@ Two config notes:
 
 - If `APP_PENDING_ROLE` or `APP_DENIED_ROLE` is unset, the bot cannot tell an applicant under review apart from someone who never applied, so the apply reminder and its removal are disabled rather than risk removing people mid-review. Denied removals and the accepted/join track are unaffected.
 - If `APP_CHAT` is unset or the channel is unreachable, no reminders are sent, and because nobody can be removed without first being reminded, only the Denied removals still run. Both cases warn at startup.
+
+### Application Server Switches
+
+Two `.env` values turn off the two halves of what the bot does with the Application Server. Both are on when unset; set one to `false` and restart to turn it off. The PM2 log states both at every startup.
+
+| Value | When off |
+|---|---|
+| `APP_SWEEP_ENABLED` | The lifecycle sweep above stops: no reminders, and nobody is removed for being denied, not applying or not joining. Outstanding 24-hour clocks are dropped, so turning it back on starts everybody with a new reminder instead of removing them on an old one. |
+| `APP_VERIFICATION_SOURCE_ENABLED` | The Accepted role no longer verifies anybody on the main servers, whether on join, in the hourly reconciliation, or by a staff member running `/verify` on the Application Server. Being verified on one main server still counts on the other. |
+
+The auto-kick after somebody is verified on a main server works either way.
+
+Do not leave the sweep on with the verification source off: accepted applicants would still be told to join a main server, then wait there unverified. Turn the sweep off first, and when going back, turn the source on first. The bot warns about this combination at startup.
 
 ### Hourly Reconciliation
 
@@ -923,7 +939,7 @@ vice-community-bot/
 │   ├── config.js                   # Everything derived from .env
 │   ├── utils.js                    # Guild/role/permission helpers
 │   ├── staff-log.js                # Staff log channel embeds
-│   ├── verification.js             # Verification + Application Server exit (Feature A)
+│   ├── verification.js             # The verified role, every route to it + Application Server exit (Feature A)
 │   ├── subscriber-tier.js          # Subscriber detection from tier roles, used by activity exemption
 │   ├── reconciliation.js           # Hourly reconciliation (Feature C)
 │   ├── application-sweep.js        # Application Server lifecycle (Feature D)
@@ -986,7 +1002,6 @@ vice-community-bot/
 │       └── copy.js                 # Every user-facing string
 ├── data/
 │   └── radar-phrases.json          # Vice Radar copy (never committed; edit live on the server)
-├── .env                            # Environment variables (never committed)
 ├── application-server-state.json   # Runtime reminder state (never committed)
 ├── event-reminder-state.json       # Runtime reminder state (never committed)
 ├── activity-state.json             # Activity timestamps and exemptions (never committed)
