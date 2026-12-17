@@ -27,7 +27,7 @@ function application(overrides = {}) {
 
 function harness({ app = application(), inServer = true, verified = false, refused = null, slow = false,
     dmFails = false, kickFails = false, roleProblem = null, roleThrows = false, applyChannel = true, roleBlocked = null,
-    slowAcknowledge = null, chat = false, chatFails = false, decidedLater = null } = {}) {
+    slowAcknowledge = null, chat = false, chatFails = false, decidedLater = null, answeredMeanwhile = null } = {}) {
     const events = [];
     const known = new Map(app ? [[app.id, app]] : []);
     const dmUser = { send: async payload => {
@@ -51,6 +51,8 @@ function harness({ app = application(), inServer = true, verified = false, refus
     };
     const alerts = [];
     const changedTo = [];
+    // What the outbox would keep on disk: posted once the decision is accepted.
+    const savedForLater = [];
 
     const decisions = createDecisions({
         communityOf: id => (id === GUILD ? 'vicegamers' : null),
@@ -78,6 +80,13 @@ function harness({ app = application(), inServer = true, verified = false, refus
         },
         changed: one => changedTo.push(one),
         fetchUser: async () => dmUser,
+        saveForLater: (decision, saved) => {
+            if (answeredMeanwhile) return false;
+            savedForLater.push(saved);
+            void decision.then(final => (final?.outcome === 'ok' ? decisions.announceSaved(saved) : null));
+            return true;
+        },
+        getGuild: async community => (community === 'vicegamers' ? guild : null),
         apiWaitMs: 20
     });
 
@@ -132,7 +141,7 @@ function harness({ app = application(), inServer = true, verified = false, refus
     }
 
     const last = replies => replies[replies.length - 1][1].content;
-    return { decisions, events, reportsMade, alerts, changedTo, press, last, known };
+    return { decisions, events, reportsMade, alerts, changedTo, press, last, known, savedForLater };
 }
 
 test('decision ids are recognised and nothing else is', () => {
@@ -484,6 +493,48 @@ test('a decision the website refuses after a slow answer is never announced', as
     accept({ outcome: 'ok' });
     await new Promise(resolve => setTimeout(resolve, 5));
     assert.ok(ok.events.some(one => one[1] === CHAT), 'posted once the website accepted it');
+});
+
+test('a main chat post waiting for the website is saved with the decision', async () => {
+    const h = harness({ chat: true, slow: true });
+    const p = h.press('app:approve-yes:7', { ephemeralMessage: true });
+    await p.run();
+    assert.deepStrictEqual(h.savedForLater, [{
+        kind: 'announce', community: 'vicegamers', person: APPLICANT,
+        content: `🎉 Please welcome <@${APPLICANT}>, the newest member of Vice Gamers!`
+    }]);
+    assert.equal(h.events.some(one => one[1] === CHAT), false);
+
+    // As the outbox hands it back after a restart: posted, mentioning only them.
+    assert.equal(await h.decisions.announceSaved(h.savedForLater[0]), true);
+    const posted = h.events.find(one => one[1] === CHAT);
+    assert.equal(posted[2], `🎉 Please welcome <@${APPLICANT}>, the newest member of Vice Gamers!`);
+    assert.deepStrictEqual(posted[3], { parse: [], users: [APPLICANT] });
+});
+
+test('a saved main chat post that does not make sense is not posted', async () => {
+    const h = harness({ chat: true });
+    const warn = console.warn;
+    console.warn = () => {};
+    try {
+        assert.equal(await h.decisions.announceSaved(null), null);
+        assert.equal(await h.decisions.announceSaved({ kind: 'other', community: 'vicegamers', person: APPLICANT, content: 'x' }), null);
+        assert.equal(await h.decisions.announceSaved({ kind: 'announce', community: 'vicegamers', person: 'everyone', content: 'x' }), null);
+        assert.equal(await h.decisions.announceSaved({ kind: 'announce', community: 'vicecreators', person: APPLICANT, content: 'x' }), null, 'no main chat there');
+    } finally {
+        console.warn = warn;
+    }
+    assert.equal(h.events.some(one => one[0] === 'channel'), false);
+});
+
+test('a website answer that comes while the role is given is used at once', async () => {
+    let accept;
+    const h = harness({ chat: true, answeredMeanwhile: true, decidedLater: new Promise(resolve => { accept = resolve; }) });
+    const p = h.press('app:approve-yes:7', { ephemeralMessage: true });
+    setTimeout(() => accept({ outcome: 'ok' }), 40);
+    await p.run();
+    assert.ok(h.events.some(one => one[1] === CHAT), 'posted');
+    assert.doesNotMatch(h.last(p.replies), /once the website confirms/);
 });
 
 test('staff are told when the main chat post fails', async () => {

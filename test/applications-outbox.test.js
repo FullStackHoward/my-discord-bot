@@ -15,7 +15,7 @@ const ok = { outcome: 'ok', body: { changed: true } };
 const down = { outcome: 'unavailable', reason: 'the API answered 503' };
 const refused = { outcome: 'refused', status: 409, code: 'already_closed', detail: 'Already denied.', body: {} };
 
-let sent, alerts, refusals, canTell, skew, answer, outbox;
+let sent, alerts, refusals, canTell, skew, answer, outbox, followUps;
 const boxes = [];
 
 // Settles everything that is ready, without moving the clock.
@@ -30,6 +30,7 @@ function restart() {
         send: async (path_, body) => { sent.push(path_); return answer(path_, body); },
         tellRefused: async refusal => { if (canTell) refusals.push([refusal.applicationId, refusal.kind, refusal.detail]); return canTell; },
         alertStaff: async (community, options) => { alerts.push(options.title); },
+        followUp: async one => { followUps.push(one); },
         now: () => Date.now() + skew
     });
     boxes.push(outbox);
@@ -42,7 +43,7 @@ const saved = () => JSON.parse(fs.readFileSync(FILE, 'utf8')).writes.map(one => 
 
 beforeEach(() => {
     mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.UTC(2026, 0, 5, 12) });
-    sent = []; alerts = []; refusals = []; canTell = true; skew = 0;
+    sent = []; alerts = []; refusals = []; followUps = []; canTell = true; skew = 0;
     answer = () => ok;
     fs.rmSync(path.dirname(FILE), { recursive: true, force: true });
     outbox = null;
@@ -154,6 +155,85 @@ test('a write cut off by a restart is sent again', async () => {
 
     assert.deepStrictEqual(sent, ['a/decide/', 'a/decide/']);
     assert.deepStrictEqual(saved(), []);
+});
+
+test('what was saved with a waiting write is done once it is accepted, even after a restart', async () => {
+    answer = () => down;
+    const decision = outbox.add(write('a', 'decide'));
+    await settle();
+    assert.strictEqual(outbox.whenAccepted(decision, { kind: 'announce', content: 'hi' }), true);
+    const onDisk = JSON.parse(fs.readFileSync(FILE, 'utf8')).writes[0].followUp;
+    assert.deepStrictEqual(onDisk, { kind: 'announce', content: 'hi' });
+
+    restart();
+    answer = () => ok;
+    outbox.start();
+    await settle();
+
+    assert.deepStrictEqual(followUps, [{ kind: 'announce', content: 'hi' }]);
+    assert.deepStrictEqual(saved(), []);
+
+    // Once, not again on a later restart.
+    restart();
+    outbox.start();
+    await settle();
+    assert.strictEqual(followUps.length, 1);
+});
+
+test('what was saved with a write is done without a restart too, once', async () => {
+    let release;
+    answer = () => new Promise(resolve => { release = resolve; });
+    const decision = outbox.add(write('a', 'decide'));
+    await settle();
+    outbox.whenAccepted(decision, { kind: 'announce', content: 'hi' });
+    release(ok);
+    await settle();
+    assert.deepStrictEqual(followUps, [{ kind: 'announce', content: 'hi' }]);
+});
+
+test('what was saved with a refused write is dropped', async () => {
+    answer = () => down;
+    const decision = outbox.add(write('a', 'decide'));
+    await settle();
+    outbox.whenAccepted(decision, { kind: 'announce', content: 'hi' });
+    answer = () => refused;
+    restart();
+    outbox.start();
+    await settle();
+    assert.deepStrictEqual(followUps, []);
+    assert.deepStrictEqual(saved(), []);
+});
+
+test('nothing is saved with a write that has been answered', async () => {
+    const decision = outbox.add(write('a', 'decide'));
+    await settle();
+    assert.strictEqual(outbox.whenAccepted(decision, { kind: 'announce' }), false);
+    assert.strictEqual(outbox.whenAccepted(Promise.resolve(ok), { kind: 'announce' }), false);
+    assert.deepStrictEqual(followUps, []);
+});
+
+test('a follow-up that fails does not stop the queue', async () => {
+    outbox.stop();
+    outbox = createOutbox({
+        file: FILE,
+        send: async path_ => { sent.push(path_); return answer(path_); },
+        tellRefused: async () => true,
+        alertStaff: async () => {},
+        followUp: async () => { throw new Error('Missing Access'); }
+    });
+    boxes.push(outbox);
+    answer = () => down;
+    const first = outbox.add(write('a', 'decide'));
+    await settle();
+    outbox.whenAccepted(first, { kind: 'announce' });
+    answer = () => ok;
+    const errors = mock.method(console, 'error', () => {});
+    await pass(5 * SECOND);
+    const second = await outbox.add(write('a', 'joined'));
+    await settle();
+    errors.mock.restore();
+    assert.deepStrictEqual(second, ok);
+    assert.deepStrictEqual(sent.slice(-2), ['a/decide/', 'a/joined/']);
 });
 
 test('the same write queued twice while waiting is sent once and answers both', async () => {

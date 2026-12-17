@@ -89,6 +89,22 @@ test('someone who has not applied is told how, and where to say they were referr
     }
 });
 
+// Spec check 28: an application made with another Discord account does not count here.
+test('someone who has not applied is asked whether they applied with another account', async () => {
+    const h = harness({ found: 'not-applied' });
+    await h.join.handleJoin(h.member);
+    assert.equal(h.sent.length, 2, 'in the channel and by DM');
+    for (const entry of h.sent) {
+        const text = entry.find(part => typeof part === 'string' && part.includes('Welcome'));
+        assert.match(text, /Already applied\? Check that you signed in on the application page with this same Discord account\./);
+    }
+    for (const found of ['applied', 'elsewhere', 'unknown']) {
+        const other = harness({ found });
+        await other.join.handleJoin(other.member);
+        assert.doesNotMatch(other.sent[0][2], /same Discord account/, found);
+    }
+});
+
 test('no message says "here" about a place, since a DM is read by nobody', async () => {
     for (const found of ['applied', 'elsewhere', 'not-applied', 'unknown']) {
         const h = harness({ found });

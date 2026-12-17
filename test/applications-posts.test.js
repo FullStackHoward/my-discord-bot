@@ -818,3 +818,13 @@ test('an answer that came in just before the decision is still passed on to staf
     await sync();
     assert.strictEqual(alerts.filter(one => one.title === '💬 Applicant Answered').length, 1, 'once, through a restart');
 });
+
+test('the status line says who decided, and reads as one sentence', () => {
+    const status = overrides => /\*\*Status:\*\* (.*)/.exec(buildPost({ ...application(), open: false, ...overrides }).embeds[0].description)[1];
+    assert.strictEqual(status({ status: 'approved', decided_by: STAFF }), `Approved by <@${STAFF}>.`);
+    assert.strictEqual(status({ status: 'denied', decided_by: '' }), 'Denied.');
+    assert.strictEqual(status({ status: 'waived', decided_by: STAFF }), `Closed: they got in another way, let in by <@${STAFF}>.`);
+    assert.strictEqual(status({ status: 'waived', decided_by: '' }), 'Closed: they got in another way.');
+    assert.strictEqual(status({ status: 'waived', decided_by: 'someone' }), 'Closed: they got in another way.');
+    assert.strictEqual(status({ status: 'withdrawn' }), 'Withdrawn by the applicant.');
+});
