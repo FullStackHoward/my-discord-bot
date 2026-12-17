@@ -93,7 +93,7 @@ Every event is tagged by community at the point of creation:
 
 ### Requirements
 
-- Node.js 16+
+- Node.js 18+
 - npm
 - A Discord bot token with the following Privileged Gateway Intents enabled:
   - Server Members Intent
@@ -301,6 +301,10 @@ LOBBY_BOARD_RADAR_MIN=2
 LOBBY_BOARD_DEBOUNCE_SECONDS=15
 LOBBY_SERIES_LEAD_HOURS=72
 
+# Applications sent on the websites. The same value as in the API's own .env, and not
+# BOT_API_SECRET, which is also needed. Leave it out to keep the feature off.
+APPLICATIONS_BOT_SECRET=
+
 # Reference only, not read by the reconciliation logic
 VG_WAITING_ROOM_CHANNEL=
 VC_WAITING_ROOM_CHANNEL=
@@ -368,6 +372,18 @@ Two `.env` values turn off the two halves of what the bot does with the Applicat
 The auto-kick after somebody is verified on a main server works either way.
 
 Do not leave the sweep on with the verification source off: accepted applicants would still be told to join a main server, then wait there unverified. Turn the sweep off first, and when going back, turn the source on first. The bot warns about this combination at startup.
+
+### Applications
+
+People apply on ViceGamers.com and ViceCreators.com, and the Vicers API keeps the applications. `lib/applications/` is the bot's link to them. So far it only reads settings and can carry updates: nothing is posted, and nobody is messaged, verified or removed. It is off until `APPLICATIONS_BOT_SECRET` is set. The rules both sides keep are in the API repository, `applications/README.md`, "For the bot".
+
+- **Settings** (channels, roles, hours, switches) are edited in Django admin and read every minute. Through an outage the last good copy is used, but reminders and removals count as off once it is 10 minutes old. At startup the PM2 log says what was read and whether the API accepts the secret.
+- **Updates to the API** are saved to disk before they are sent and stay there until the API has answered, through outages and restarts. Updates about one person go in order; one that keeps failing holds up only that person's. Staff are told when the API refuses one, and when any has waited 15 minutes (at most once an hour).
+- **Reading while updates are on their way:** `listApplications` marks an application `stale` when something just reported about that person may not be in it yet. Leave those for the next read.
+- **An answer that is not clearly the API's counts as unknown**, never as "has not applied".
+- **What applicants wrote** goes through `safeText` and is sent with `NO_MENTIONS`, so it cannot ping anybody, link anywhere or change how a message looks.
+
+The saved settings and the queue are `applications-settings.json` and `applications-outbox.json` in `~/.config/vice-verify-bot/`, beside the `.env`. The queue can hold reasons and private notes from staff, so it is kept out of the project folder, which is under `public_html`. Do not delete it while updates are waiting.
 
 ### Hourly Reconciliation
 
@@ -943,6 +959,13 @@ vice-community-bot/
 │   ├── subscriber-tier.js          # Subscriber detection from tier roles, used by activity exemption
 │   ├── reconciliation.js           # Hourly reconciliation (Feature C)
 │   ├── application-sweep.js        # Application Server lifecycle (Feature D)
+│   ├── applications/
+│   │   ├── index.js                # What the rest of the bot uses: settings, lookups, reports
+│   │   ├── api.js                  # Every call to the API, and telling a no from no answer
+│   │   ├── settings.js             # Settings from Django admin, with a saved copy
+│   │   ├── outbox.js               # The saved queue of updates to the API
+│   │   ├── storage.js              # Private files, written whole or not at all
+│   │   └── text.js                 # Making what applicants wrote safe to post
 │   ├── announcements.js            # Posting to the Vicers site API
 │   ├── events.js                   # Event mirroring, RSVP DMs, 15-minute reminders
 │   ├── slash-commands.js           # Slash command definitions and routing

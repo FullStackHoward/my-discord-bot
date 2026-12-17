@@ -39,6 +39,7 @@ const gamerId = require('./lib/gamer-id');
 const introductions = require('./lib/introductions');
 const motw = require('./lib/motw');
 const lobby = require('./lib/lobby');
+const applications = require('./lib/applications');
 
 // Bot ready event
 client.once('ready', () => {
@@ -170,6 +171,9 @@ client.once('ready', () => {
             void motw.runMotwTick();
         }, 60 * 1000);
     }
+
+    // Applications sent on the websites. Off until its secret is set.
+    void applications.start();
 });
 
 // ---------------------------------------------------------------------------
