@@ -7,7 +7,8 @@ const { test, beforeEach, afterEach, after, mock } = require('node:test');
 const assert = require('node:assert');
 const { Collection, ChannelType } = require('discord.js');
 const { createPosts } = require('../lib/applications/posts');
-const { buildPost } = require('../lib/applications/post');
+const { buildPost, answerEmbed } = require('../lib/applications/post');
+const { hasOpenApplication } = require('../lib/applications/open-applicants');
 const { NO_MENTIONS } = require('../lib/applications/text');
 
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'applications-posts-'));
@@ -228,7 +229,8 @@ function make() {
             return listFails ? { outcome: 'unavailable', reason: 'down' } : { outcome: 'ok', applications: listed.map(one => ({ ...one })) };
         },
         reports: {
-            joined: report('joined'), posted: report('posted'), postRemoved: report('post-removed'), waived: report('waived')
+            joined: report('joined'), posted: report('posted'), postRemoved: report('post-removed'), waived: report('waived'),
+            answerRelayed: report('relayed')
         },
         alertStaff: async (community, options) => { alerts.push(options); return alertsWork; },
         isCounted: (one, community) => community === 'vicegamers'
@@ -652,4 +654,167 @@ test('a post is never too big for Discord, however much was typed', () => {
     const later = buildPost({ ...big, open: false, status: 'denied', decided_by: STAFF, closed_at: '2026-12-17T10:00:00Z' }, { votes: { yes: 1, no: 0 } });
     assert.strictEqual(later.embeds.length, post.embeds.length);
     assert.deepStrictEqual(later.more, post.more);
+});
+
+// ---------------------------------------------------------------------------
+// Step 7: decisions, answers and the open-applicant list
+// ---------------------------------------------------------------------------
+
+const answered = (changes = {}) => ({
+    id: 5, text: 'Which games?', asked_by: STAFF, asked_at: '2026-12-17T09:00:00Z',
+    answer: 'Halo <@&1> @everyone', answered_at: '2026-12-17T10:00:00Z', relayed_at: null, ...changes
+});
+
+test('an answer to a staff question goes on the post and to the staff log, once', async () => {
+    member(APPLICANT, {});
+    await sync();
+    const thread = onlyThread();
+    recordPost(thread, { status: 'in_review', questions: [answered()] });
+    await sync();
+
+    const relayed = thread.sent.filter(embeds => embeds[0].title === 'The applicant answered a question');
+    assert.strictEqual(relayed.length, 1);
+    assert.match(relayed[0][0].description, /Which games\?[\s\S]*Halo/);
+    const alert = alerts.find(one => one.title === '💬 Applicant Answered');
+    assert.ok(alert);
+    assert.match(alert.description, /<@810000000000000001>.*#12/);
+    assert.deepStrictEqual(reported.filter(([kind]) => kind === 'relayed'), [['relayed', 12, 5]]);
+
+    make();
+    await sync();
+    assert.strictEqual(thread.sent.filter(embeds => embeds[0].title === 'The applicant answered a question').length, 1, 'not twice after a restart');
+    assert.strictEqual(alerts.filter(one => one.title === '💬 Applicant Answered').length, 1);
+
+    // Once the API has it as passed on, nothing more is done.
+    recordPost(thread, { questions: [answered({ relayed_at: '2026-12-17T10:01:00Z' })] });
+    reported = [];
+    await sync();
+    assert.deepStrictEqual(reported.filter(([kind]) => kind === 'relayed'), []);
+});
+
+test('an answer is reported as passed on only once staff were told', async () => {
+    member(APPLICANT, {});
+    await sync();
+    const thread = onlyThread();
+    recordPost(thread, { questions: [answered()] });
+    alertsWork = false;
+    await sync();
+    assert.deepStrictEqual(reported.filter(([kind]) => kind === 'relayed'), []);
+
+    alertsWork = true;
+    await sync();
+    assert.deepStrictEqual(reported.filter(([kind]) => kind === 'relayed'), [['relayed', 12, 5]]);
+    assert.strictEqual(thread.sent.filter(embeds => embeds[0].title === 'The applicant answered a question').length, 1);
+});
+
+test('questions and answers in the thread are not taken for answers that did not fit', async () => {
+    member(APPLICANT, {});
+    listed = [application({ answers: Array.from({ length: 6 }, (_, n) => ({ key: `q${n}`, label: `Q${n}`, display: 'x'.repeat(900) + n })) })];
+    sendFails = true;
+    await sync();
+    const thread = onlyThread();
+    sendFails = false;
+    thread.sent.push([{ title: '❓ Staff asked the applicant', description: 'Why?' }], [answerEmbed(answered())]);
+
+    recordPost(thread);
+    make();
+    await sync();
+    const expected = buildPost(listed[0]).more.length;
+    assert.strictEqual(thread.sent.length, 2 + expected);
+});
+
+test('the buttons are taken off as soon as a decision is made', async () => {
+    member(APPLICANT, {});
+    await sync();
+    const thread = onlyThread();
+    recordPost(thread);
+    await sync();
+    assert.strictEqual(posts.applicationFor(12).open, true);
+
+    // The decision is still on its way to the API, so the listing is marked stale.
+    listed = listed.map(one => ({ ...one, stale: true }));
+    posts.changed({ ...posts.applicationFor(12), open: false, status: 'denied', decided_by: STAFF });
+    await settle();
+    assert.match(thread.starter.embeds[0].description, /Denied by <@810000000000000005>/);
+    assert.strictEqual(posts.applicationFor(12).status, 'denied');
+    await sync();
+    assert.match(thread.starter.embeds[0].description, /Denied by <@810000000000000005>/);
+
+    // Once the API has it, the post is shown closed and locked.
+    recordPost(thread, { stale: false, open: false, status: 'denied', decided_by: STAFF, closed_at: '2026-12-17T10:00:00Z' });
+    await sync();
+    assert.strictEqual(thread.locked, true);
+});
+
+test('the open applicants are known to activity labels and purges', async () => {
+    member(APPLICANT, {});
+    listed = [application(), application({ id: 13, discord_id: MEMBER_B, open: false, status: 'denied', thread_id: '1', post_should_go: false })];
+    await sync();
+    assert.strictEqual(hasOpenApplication(GUILD, APPLICANT), true);
+    assert.strictEqual(hasOpenApplication(GUILD, MEMBER_B), false);
+
+    listed = [];
+    await sync();
+    assert.strictEqual(hasOpenApplication(GUILD, APPLICANT), false);
+});
+
+test('staff are told once when an approved applicant has no verified role', async () => {
+    member(APPLICANT, {});
+    await sync();
+    const thread = onlyThread();
+    const minutesAgo = minutes => new Date(Date.now() - minutes * 60 * 1000).toISOString();
+
+    recordPost(thread, { open: false, status: 'approved', decided_by: STAFF, closed_at: minutesAgo(1) });
+    await sync();
+    assert.strictEqual(alerts.filter(one => one.title === '⚠️ Approved Without the Role').length, 0, 'the button gets time first');
+
+    recordPost(thread, { open: false, status: 'approved', decided_by: STAFF, closed_at: minutesAgo(10) });
+    await sync();
+    make();
+    await sync();
+    assert.strictEqual(alerts.filter(one => one.title === '⚠️ Approved Without the Role').length, 1);
+
+    alerts = [];
+    member(APPLICANT, { roles: [VERIFIED] });
+    fs.rmSync(FILE, { force: true });
+    make();
+    await sync();
+    assert.strictEqual(alerts.filter(one => one.title === '⚠️ Approved Without the Role').length, 0);
+});
+
+test('a listing read before a decision reached the API does not bring the buttons back', async () => {
+    member(APPLICANT, {});
+    await sync();
+    const thread = onlyThread();
+    recordPost(thread);
+    await sync();
+
+    // Not stale: the listing was read before the decision was queued.
+    posts.changed({ ...posts.applicationFor(12), open: false, status: 'approved', decided_by: STAFF });
+    await sync();
+    assert.match(thread.starter.embeds[0].description, /Approved by <@810000000000000005>/);
+    assert.strictEqual(posts.applicationFor(12).open, false);
+
+    // A different outcome from the API wins as soon as it shows.
+    recordPost(thread, { open: false, status: 'withdrawn', closed_at: '2026-12-17T10:00:00Z' });
+    await sync();
+    assert.strictEqual(posts.applicationFor(12).status, 'withdrawn');
+});
+
+test('an answer that came in just before the decision is still passed on to staff', async () => {
+    member(APPLICANT, {});
+    await sync();
+    const thread = onlyThread();
+    recordPost(thread, { open: false, status: 'denied', decided_by: STAFF, closed_at: '2026-12-17T10:00:00Z', questions: [answered()] });
+    await sync();
+
+    const alert = alerts.find(one => one.title === '💬 Applicant Answered');
+    assert.ok(alert);
+    assert.match(alert.description, /which has closed since\. https:\/\/discord\.com\/channels\//);
+    assert.deepStrictEqual(reported.filter(([kind]) => kind === 'relayed'), [['relayed', 12, 5]]);
+    assert.strictEqual(thread.sent.filter(embeds => embeds[0].title === 'The applicant answered a question').length, 0);
+
+    make();
+    await sync();
+    assert.strictEqual(alerts.filter(one => one.title === '💬 Applicant Answered').length, 1, 'once, through a restart');
 });
