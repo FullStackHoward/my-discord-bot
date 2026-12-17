@@ -15,7 +15,7 @@ const ID = '100000000000000001';
 const section = changes => ({
     accepting: true, reminders_on: true, kicks_on: true, opened_at: '2026-01-05T12:00:00Z',
     apply_url: 'https://x.test/apply/', rules_url: '', discord_url: 'https://d.test',
-    waiting_room_channel_id: ID, apply_channel_id: ID, forum_channel_id: '', staff_log_channel_id: ID,
+    waiting_room_channel_id: ID, apply_channel_id: ID, forum_channel_id: '',
     verified_role_id: ID, staff_role_ids: [ID], reminder_hours: 8, kick_hours: 24,
     staff_reminder_hours: 24, post_removal_days: 7, updated_at: '2026-01-05T12:00:00Z', ...changes
 });
@@ -71,7 +71,7 @@ test('through an outage the settings stay, but reminders and kicks count as off 
     clock += 1;
     const now = settings.get('vicegamers');
     assert.deepStrictEqual([now.recent, now.remindersOn, now.kicksOn], [false, false, false]);
-    assert.deepStrictEqual([now.accepting, now.staffLogChannelId], [true, ID]);
+    assert.deepStrictEqual([now.accepting, now.applyChannelId], [true, ID]);
 
     answer = ok(section());
     await settings.refresh();
@@ -107,8 +107,7 @@ test('settings that cannot be right are not used', async () => {
     for (const wrong of [
         { kicks_on: 'false' }, { accepting: undefined }, { kick_hours: 0 }, { kick_hours: '24' }, { kick_hours: null },
         { verified_role_id: 100000000000000001 }, { forum_channel_id: 'general' }, { forum_channel_id: null },
-        { staff_role_ids: '1' }, { staff_role_ids: [1] }, { opened_at: 'now' }, { apply_url: 'http://x.test' },
-        { chat_channel_id: 'chat' }, { chat_channel_id: null }
+        { staff_role_ids: '1' }, { staff_role_ids: [1] }, { opened_at: 'now' }, { apply_url: 'http://x.test' }
     ]) {
         const name = Object.keys(wrong)[0];
         assert.deepStrictEqual(parseSettings(section(wrong)), { problem: `the API sent an unusable ${name}` });
@@ -161,7 +160,8 @@ test('staff are told even if the copy says closed, or there never was one: appli
     assert.strictEqual(alerts.length, 2);
 });
 
-test('the main chat channel is blank when an older API leaves it out', () => {
-    assert.strictEqual(parseSettings(section()).settings.chatChannelId, '');
-    assert.strictEqual(parseSettings(section({ chat_channel_id: ID })).settings.chatChannelId, ID);
+test('channels the bot already has are ignored if an older API still sends them', () => {
+    const { settings } = parseSettings(section({ staff_log_channel_id: ID, chat_channel_id: 'anything' }));
+    assert.ok(settings);
+    assert.strictEqual('staffLogChannelId' in settings || 'chatChannelId' in settings, false);
 });

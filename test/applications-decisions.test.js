@@ -56,9 +56,9 @@ function harness({ app = application(), inServer = true, verified = false, refus
         communityOf: id => (id === GUILD ? 'vicegamers' : null),
         label: () => 'Vice Gamers',
         settingsFor: () => ({
-            applyUrl: 'https://vicegamers.example/apply', applyChannelId: applyChannel ? APPLY_CHANNEL : '',
-            chatChannelId: chat ? CHAT : ''
+            applyUrl: 'https://vicegamers.example/apply', applyChannelId: applyChannel ? APPLY_CHANNEL : ''
         }),
+        mainChatFor: community => (chat && community === 'vicegamers' ? CHAT : null),
         applicationFor: id => known.get(id) || null,
         reports: { decided: report('decided'), waived: report('waived'), asked: report('asked') },
         votesFor: async () => ({ yes: 3, no: 1 }),

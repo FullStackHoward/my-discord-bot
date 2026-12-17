@@ -11,9 +11,8 @@ const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'applications-'));
 after(() => fs.rmSync(DIR, { recursive: true, force: true }));
 Object.assign(process.env, { APPLICATIONS_DATA_DIR: DIR, BOT_API_SECRET: 'shared', APPLICATIONS_BOT_SECRET: 'own' });
 
-const { VG, VC, guilds, logs, reset, ROLES } = require('./support/membership');
+const { VG, VC, logs, reset, ROLES } = require('./support/membership');
 
-const CHOSEN = '970000000000000001';
 const APPLICANT = '970000000000000002';
 const STAFF = '970000000000000003';
 const application = { id: 12, community: 'vicegamers', discord_id: APPLICANT };
@@ -23,7 +22,7 @@ let answer;
 const section = changes => ({
     accepting: true, reminders_on: false, kicks_on: false, opened_at: null,
     apply_url: '', rules_url: '', discord_url: '',
-    waiting_room_channel_id: '', apply_channel_id: '', forum_channel_id: '', staff_log_channel_id: CHOSEN,
+    waiting_room_channel_id: '', apply_channel_id: '', forum_channel_id: '',
     verified_role_id: ROLES.vgVerified, staff_role_ids: [], reminder_hours: 8, kick_hours: 24,
     staff_reminder_hours: 24, post_removal_days: 7, ...changes
 });
@@ -40,20 +39,12 @@ const interval = global.setInterval;
 global.setInterval = (...args) => interval(...args).unref();
 
 const applications = require('../lib/applications');
-const posted = [];
 
 beforeEach(() => {
     reset();
     calls.length = 0;
-    posted.length = 0;
     answer = { outcome: 'ok', body: { changed: true } };
     process.env.APPLICATIONS_BOT_SECRET = 'own';
-    for (const guild of [VG, VC]) {
-        guilds[guild].channels.cache.set(CHOSEN, {
-            isTextBased: () => true,
-            async send({ embeds }) { posted.push({ guild, ...embeds[0].toJSON() }); }
-        });
-    }
 });
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 20));
@@ -105,31 +96,11 @@ test('a refused update is told to that community\'s staff, without the private n
     await applications.reports.decided(application, { decision: 'denied', decidedBy: STAFF, reason: 'the reason', staffNote: 'the note' });
     await settle();
 
-    assert.strictEqual(posted.length, 1);
-    assert.strictEqual(posted[0].guild, VG);
-    assert.match(posted[0].description, new RegExp(`<@${APPLICANT}>'s application \\(#12\\)`));
-    assert.deepStrictEqual(posted[0].fields.map(field => field.value), ['Staff decided', 'This application is already withdrawn. (409)']);
-    assert.doesNotMatch(JSON.stringify(posted), /the note|the reason/);
-    assert.deepStrictEqual(logs, []);
-});
-
-test('if the staff log chosen in admin does not work, the usual one is used', async () => {
-    guilds[VG].channels.cache.delete(CHOSEN);
-    answer = { outcome: 'refused', status: 404, code: 'not_found', detail: '', body: {} };
-    await applications.reports.joined(application);
-    await settle();
-
-    assert.deepStrictEqual(posted, []);
-    assert.deepStrictEqual(logs.map(log => [log.guild, log.title]), [[VG, '⚠️ Application Update Refused']]);
-    assert.strictEqual(logs[0].fields[1].value, 'No reason given. (404)');
-});
-
-test('if the bot may not post in the chosen staff log, the usual one is used', async () => {
-    guilds[VG].channels.cache.set(CHOSEN, { isTextBased: () => true, async send() { throw new Error('Missing Permissions'); } });
-    answer = { outcome: 'refused', status: 409, code: 'x', detail: 'No.', body: {} };
-    await applications.reports.joined({ ...application, id: 13 });
-    await settle();
-    assert.deepStrictEqual(logs.map(log => log.title), ['⚠️ Application Update Refused']);
+    assert.strictEqual(logs.length, 1);
+    assert.strictEqual(logs[0].guild, VG);
+    assert.match(logs[0].description, new RegExp(`<@${APPLICANT}>'s application \\(#12\\)`));
+    assert.deepStrictEqual(logs[0].fields.map(field => field.value), ['Staff decided', 'This application is already withdrawn. (409)']);
+    assert.doesNotMatch(JSON.stringify(logs), /the note|the reason/);
 });
 
 test('an application something was just reported about is marked, so it is not posted twice', async () => {
@@ -149,4 +120,20 @@ test('an application something was just reported about is marked, so it is not p
     assert.deepStrictEqual(during.applications.map(one => one.stale), [true, false]);
     assert.deepStrictEqual(later.applications.map(one => one.stale), [false, false]);
     assert.deepStrictEqual(down, { outcome: 'unavailable', reason: 'down' });
+});
+
+test('the main chat is the Member of the Week channel, else the weekly digest channel', () => {
+    const { SERVER_CONFIGS } = require('../lib/config');
+    const before = [SERVER_CONFIGS[VG].motw, SERVER_CONFIGS[VG].radar];
+    try {
+        SERVER_CONFIGS[VG].motw = { roleId: '1', channelId: '980000000000000001' };
+        SERVER_CONFIGS[VG].radar = { ...before[1], calloutChannelId: '980000000000000002' };
+        assert.strictEqual(applications.mainChatFor('vicegamers'), '980000000000000001');
+        SERVER_CONFIGS[VG].motw = { roleId: '1', channelId: undefined };
+        assert.strictEqual(applications.mainChatFor('vicegamers'), '980000000000000002');
+        SERVER_CONFIGS[VG].radar = { ...before[1], calloutChannelId: undefined };
+        assert.strictEqual(applications.mainChatFor('vicegamers'), null);
+    } finally {
+        [SERVER_CONFIGS[VG].motw, SERVER_CONFIGS[VG].radar] = before;
+    }
 });

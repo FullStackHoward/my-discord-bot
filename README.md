@@ -401,7 +401,7 @@ People apply on ViceGamers.com and ViceCreators.com, and the Vicers API keeps th
 - Someone already verified cannot be approved or denied: their application is closed as "got in another way".
 - Anyone verified another way (`/verify`, automatic verification or the reconciliation) has their open applications in both communities closed the same way, naming the staff member for `/verify`.
 - An approved applicant who is in the server without the verified role a few minutes later is reported to staff once.
-- **The main chat** is the "main chat channel id" in admin. Blank means no welcome and no denial notice there. The posts mention the person and ping nobody else, and go up only once the API has accepted the decision, since they cannot be taken back: if the API is slow, when it answers.
+- **The main chat** is where Member of the Week goes (`VG_MOTW_CHANNEL`, `VC_MOTW_CHANNEL`), or the weekly digest channel if that is not set. With neither, there is no welcome and no denial notice. The posts mention the person and ping nobody else, and go up only once the API has accepted the decision, since they cannot be taken back: if the API is slow, when it answers.
 
 **Join message.** Someone who joins a main server and is not verified on joining is told what to do, in the apply channel with a mention (which they can always see) and by DM if theirs are open. The bot asks the API as they join:
 
