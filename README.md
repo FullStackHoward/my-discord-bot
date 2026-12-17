@@ -375,7 +375,7 @@ Do not leave the sweep on with the verification source off: accepted applicants 
 
 ### Applications
 
-People apply on ViceGamers.com and ViceCreators.com, and the Vicers API keeps the applications. `lib/applications/` is the bot's link to them. So far it only reads settings and can carry updates: nothing is posted, and nobody is messaged, verified or removed. It is off until `APPLICATIONS_BOT_SECRET` is set. The rules both sides keep are in the API repository, `applications/README.md`, "For the bot".
+People apply on ViceGamers.com and ViceCreators.com, and the Vicers API keeps the applications. `lib/applications/` is the bot's link to them. It posts applications for members to vote on; nobody is messaged, verified or removed yet. It is off until `APPLICATIONS_BOT_SECRET` is set, and posts nothing in a community until that community's applications forum is set in admin. The rules both sides keep are in the API repository, `applications/README.md`, "For the bot".
 
 - **Settings** (channels, roles, hours, switches) are edited in Django admin and read every minute. Through an outage the last good copy is used, but reminders and removals count as off once it is 10 minutes old. At startup the PM2 log says what was read and whether the API accepts the secret.
 - **Updates to the API** are saved to disk before they are sent and stay there until the API has answered, through outages and restarts. Updates about one person go in order; one that keeps failing holds up only that person's. Staff are told when the API refuses one, and when any has waited 15 minutes (at most once an hour).
@@ -383,7 +383,19 @@ People apply on ViceGamers.com and ViceCreators.com, and the Vicers API keeps th
 - **An answer that is not clearly the API's counts as unknown**, never as "has not applied".
 - **What applicants wrote** goes through `safeText` and is sent with `NO_MENTIONS`, so it cannot ping anybody, link anywhere or change how a message looks.
 
-The saved settings and the queue are `applications-settings.json` and `applications-outbox.json` in `~/.config/vice-verify-bot/`, beside the `.env`. The queue can hold reasons and private notes from staff, so it is kept out of the project folder, which is under `public_html`. Do not delete it while updates are waiting.
+**Application posts.** Every 30 seconds the bot reads the open applications. An applicant in the server gets one post in the applications forum, which only verified members and staff should be able to see:
+
+- A summary, kept up to date: who, when they applied, joined and were posted, the status, and the vote count. The thread name ends in the application number, which is how a post made just before a restart is found again instead of posted twice.
+- Flags, most serious first, and the answers. Answers too long for one message continue in the next.
+- ✅ and ❌, added by the bot. Only verified members and staff count, once each, super reactions included, and someone with both counts as neither. Votes advise; staff decide. Counts are redone after a reaction, every 10 minutes and after a restart.
+- Flags for staff only, such as a denial in the other community, go to the staff log with a link, never on the post.
+- The referrer named in "Which member referred you?" is looked up among verified members and staff by username, display name and nickname. No match or several matches is a flag.
+- An applicant who already has the verified role before being posted is not posted: their application is closed as waived. Once posted, the role is not taken as a reason, since staff may have just approved them.
+- Once an application closes, the post says how (never the reason or staff note), and is locked and archived. It is deleted when the API says so: some days after the decision, or at once if the answers were erased.
+
+The bot needs, in each applications forum: View Channel, Create Posts (Send Messages), Send Messages in Threads, Embed Links, Add Reactions, Read Message History and Manage Threads. Leave "Require tags when posting" off: the bot adds no tags. Staff are told if it cannot post.
+
+The saved settings, the queue and the post state are `applications-settings.json`, `applications-outbox.json` and `applications-posts.json` in `~/.config/vice-verify-bot/`, beside the `.env`. The queue can hold reasons and private notes from staff, so it is kept out of the project folder, which is under `public_html`. Do not delete it while updates are waiting.
 
 ### Hourly Reconciliation
 
@@ -930,7 +942,8 @@ Enabled on the Bot page of the Discord Developer Portal:
 - **Message Content Intent** — prefix commands and activity message tracking
 - **Presence Intent** — Vice Radar and the weekly top 5 games digest; leave it off and both stop seeing anything, while the rest of the bot is unaffected
 
-`GuildVoiceStates` (activity voice tracking) and `GuildScheduledEvents` are **not**
+`GuildVoiceStates` (activity voice tracking), `GuildScheduledEvents` and `GuildMessageReactions`
+(votes on application posts) are **not**
 privileged and need no Developer Portal toggle — the code requesting them is enough.
 
 ### Server setup for activity roles (manual, not code)
@@ -961,6 +974,8 @@ vice-community-bot/
 │   ├── application-sweep.js        # Application Server lifecycle (Feature D)
 │   ├── applications/
 │   │   ├── index.js                # What the rest of the bot uses: settings, lookups, reports
+│   │   ├── posts.js                # Forum posts, staff-only flags and votes
+│   │   ├── post.js                 # What a post says, within Discord's limits
 │   │   ├── api.js                  # Every call to the API, and telling a no from no answer
 │   │   ├── settings.js             # Settings from Django admin, with a saved copy
 │   │   ├── outbox.js               # The saved queue of updates to the API

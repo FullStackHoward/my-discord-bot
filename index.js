@@ -227,6 +227,12 @@ client.on('guildMemberUpdate', lobby.handleGuildMemberUpdate);
 // match they are in rather than waiting for their next presence event.
 client.on('guildMemberUpdate', radar.handleGuildMemberUpdate);
 
+// Votes on application posts. A removal of all reactions, or of one emoji, is a removal too.
+client.on('messageReactionAdd', applications.handleReaction);
+client.on('messageReactionRemove', applications.handleReaction);
+client.on('messageReactionRemoveEmoji', reaction => applications.handleReaction(reaction, null));
+client.on('messageReactionRemoveAll', message => applications.handleReaction({ message }, null));
+
 // Error handling
 client.on('error', error => {
     console.error('Client error:', error);
