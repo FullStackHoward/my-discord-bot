@@ -366,6 +366,14 @@ test('Deny opens a form, then tells them, removes them and logs it', async () =>
     assert.equal(h.changedTo[0].status, 'denied');
 });
 
+test('a denial names the person in plain text, since a mention of someone removed may not show', async () => {
+    // They already left: the name comes from the application, with formatting made harmless.
+    const h = harness({ chat: true, inServer: false, app: application({ username: 'big_*boss*' }) });
+    await h.press('app:deny-form:7').run();
+    const post = h.events.find(one => one[0] === 'channel' && one[1] === CHAT)[2];
+    assert.match(post, /^\*\*big\\_\\\*boss\\\*\*\* \(<@\d+>\)'s application to Vice Gamers was not accepted\.$/);
+});
+
 test('Deny still works when they left, or their DMs are closed, or the kick fails', async () => {
     let h = harness({ inServer: false });
     let p = h.press('app:deny-form:7');
@@ -451,14 +459,14 @@ test('a denial is announced in the main chat, with the reason if there is one', 
     p = h.press('app:deny-form:7', { values: { reason: 'Under 18 @everyone', note: 'private words' } });
     await p.run();
     const post = h.events.find(one => one[0] === 'channel' && one[1] === CHAT);
-    assert.equal(post[2], `<@${APPLICANT}>'s application to Vice Gamers was not accepted.\n**Reason:** Under 18 @everyone`);
+    assert.equal(post[2], `**newbie** (<@${APPLICANT}>)'s application to Vice Gamers was not accepted.\n**Reason:** Under 18 @everyone`);
     assert.deepEqual(post[3], { parse: [], users: [APPLICANT] });
     assert.doesNotMatch(JSON.stringify(h.events), /private words/);
 
     h = harness({ chat: true });
     p = h.press('app:deny-form:7');
     await p.run();
-    assert.equal(h.events.find(one => one[1] === CHAT)[2], `<@${APPLICANT}>'s application to Vice Gamers was not accepted.`);
+    assert.equal(h.events.find(one => one[1] === CHAT)[2], `**newbie** (<@${APPLICANT}>)'s application to Vice Gamers was not accepted.`);
 });
 
 test('nothing goes to the main chat when it is not set, or for a refused decision', async () => {
@@ -559,7 +567,7 @@ test('with the real outbox, a post waiting for the website survives a restart, f
     try {
         for (const [action, values, expected] of [
             ['app:approve-yes:7', {}, `🎉 Please welcome <@${APPLICANT}>, the newest member of Vice Gamers!`],
-            ['app:deny-form:7', { reason: 'Too new <@&1> @everyone' }, `<@${APPLICANT}>'s application to Vice Gamers was not accepted.\n**Reason:** Too new <@&1> @everyone`]
+            ['app:deny-form:7', { reason: 'Too new <@&1> @everyone' }, `**newbie** (<@${APPLICANT}>)'s application to Vice Gamers was not accepted.\n**Reason:** Too new <@&1> @everyone`]
         ]) {
             fs.rmSync(file, { force: true });
             // The API is down: nothing it is sent gets through.

@@ -2,6 +2,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { MessageFlags } = require('discord.js');
 const { createJoin } = require('../lib/applications/join');
 
 const GUILD = '100000000000000001';
@@ -11,7 +12,7 @@ const ROOM = '100000000000000004';
 
 const SETTINGS = {
     accepting: true, applyChannelId: APPLY, waitingRoomChannelId: ROOM, applyUrl: 'https://vicegamers.example/apply',
-    rulesUrl: '', kicksOn: false, kickHours: 24
+    kicksOn: false, kickHours: 24
 };
 
 function person(communities, hasOpen = false) {
@@ -52,14 +53,14 @@ function harness({ settings = SETTINGS, found = 'not-applied', staff = false, bo
                 fetch: async id => ({
                     send: async payload => {
                         if (channelFails) throw new Error('Missing Access');
-                        sent.push(['channel', id, payload.content, payload.allowedMentions]);
+                        sent.push(['channel', id, payload.content, payload.allowedMentions, payload.flags]);
                     }
                 })
             }
         },
         send: async payload => {
             if (dmFails) throw new Error('Cannot send messages to this user');
-            sent.push(['dm', payload.content, payload.allowedMentions]);
+            sent.push(['dm', payload.content, payload.allowedMentions, payload.flags]);
         }
     };
     return { join, member, sent, synced };
@@ -70,11 +71,16 @@ test('someone who applied is told to wait, and their application is posted now',
     await h.join.handleJoin(h.member);
     const [channel, dm] = h.sent;
     assert.equal(channel[1], APPLY);
-    assert.match(channel[2], /^👋 Welcome to Vice Gamers, <@300000000000000003>! We have your application\. Please wait in <#100000000000000004>/);
-    assert.doesNotMatch(channel[2], /apply here/);
+    // A blank line after the greeting; the waiting room is not named, since this is in it.
+    assert.equal(channel[2], '👋 Welcome to Vice Gamers, <@300000000000000003>!\n\n'
+        + 'We have your application. Hold tight while staff look at it: the rest of the server opens up once it is approved.\n\n'
+        + 'You can check on it here: https://vicegamers.example/apply');
     assert.deepEqual(channel[3], { parse: [], users: [PERSON] });
-    assert.match(dm[1], /^👋 Welcome to Vice Gamers! We have your application/);
+    assert.match(dm[1], /^👋 Welcome to Vice Gamers!\n\nWe have your application/);
     assert.deepEqual(dm[2], { parse: [] });
+    // Links stay clickable but show no preview.
+    assert.equal(channel[4], MessageFlags.SuppressEmbeds);
+    assert.equal(dm[3], MessageFlags.SuppressEmbeds);
     assert.equal(h.synced.length, 1);
 });
 
@@ -82,8 +88,9 @@ test('someone who has not applied is told how, and where to say they were referr
     for (const found of ['not-applied', 'old-api-none']) {
         const h = harness({ found });
         await h.join.handleJoin(h.member);
-        assert.match(h.sent[0][2], /To join in, apply here: https:\/\/vicegamers\.example\/apply /, found);
-        assert.match(h.sent[0][2], /referred by a member\? Say so in <#100000000000000004>/);
+        assert.match(h.sent[0][2], /^👋 Welcome to Vice Gamers, <@300000000000000003>!\n\nTo join in, apply here: https:\/\/vicegamers\.example\/apply\n\n/, found);
+        assert.match(h.sent[0][2], /referred by a member\? Say so here and staff can let you in\./);
+        assert.match(h.sent[1][1], /referred by a member\? Say so in <#100000000000000004>/, 'a DM names the channel');
         assert.doesNotMatch(h.sent[0][2], /removed/);
         assert.equal(h.synced.length, 0);
     }
@@ -105,24 +112,26 @@ test('someone who has not applied is asked whether they applied with another acc
     }
 });
 
-test('no message says "here" about a place, since a DM is read by nobody', async () => {
+test('the waiting room post never names the waiting room, and a DM never says "here" about it', async () => {
     for (const found of ['applied', 'elsewhere', 'not-applied', 'unknown']) {
         const h = harness({ found });
         await h.join.handleJoin(h.member);
+        const channel = h.sent.find(one => one[0] === 'channel')[2];
         const dm = h.sent.find(one => one[0] === 'dm')[1];
+        assert.doesNotMatch(channel, /<#|waiting room/i, found);
         assert.doesNotMatch(dm, /(wait|say so) here/i, found);
-        assert.match(dm, /<#100000000000000004>/, found);
+        assert.match(channel, /hold tight/i, found);
     }
-    // Without a waiting room, the apply channel is named.
+    // Without a waiting room, a DM names the apply channel.
     const h = harness({ settings: { ...SETTINGS, waitingRoomChannelId: '' } });
     await h.join.handleJoin(h.member);
-    assert.match(h.sent[0][2], /Say so in <#100000000000000002>/);
+    assert.match(h.sent[1][1], /Say so in <#100000000000000002>/);
 });
 
 test('an application in the other community counts: no apply link, no removal warning', async () => {
     const h = harness({ found: 'elsewhere', settings: { ...SETTINGS, kicksOn: true, accepting: false } });
     await h.join.handleJoin(h.member);
-    assert.match(h.sent[0][2], /We have your application to Vice Creators\. Once it is approved you get in here too, so please wait in <#100000000000000004>/);
+    assert.match(h.sent[0][2], /\n\nWe have your application to Vice Creators\. Once it is approved you get in here too, so hold tight while staff look at it\.$/);
     assert.doesNotMatch(h.sent[0][2], /apply here|removed/);
     assert.equal(h.synced.length, 0, 'nothing to post in this community');
 
@@ -132,18 +141,19 @@ test('an application in the other community counts: no apply link, no removal wa
     assert.match(open.sent[0][2], /If you have already applied/);
 });
 
-test('the removal deadline is mentioned only while removals are on', async () => {
+test('the removal deadline is mentioned only while removals are on, and no rules link is sent', async () => {
     const h = harness({ settings: { ...SETTINGS, kicksOn: true, kickHours: 24, rulesUrl: 'https://vicegamers.example/rules' } });
     await h.join.handleJoin(h.member);
     assert.match(h.sent[0][2], /apply within 24 hours of joining, or you will be removed \(you can always rejoin\)/);
-    assert.match(h.sent[0][2], /Read the rules while you wait: https:\/\/vicegamers\.example\/rules$/);
+    // Discord's own rules screen replaces the rules page.
+    assert.doesNotMatch(h.sent[0][2], /rules/i);
 });
 
 test('when the API cannot say, the message is true either way', async () => {
     for (const found of ['unknown', 'throws', 'old-api-open']) {
         const h = harness({ found });
         await h.join.handleJoin(h.member);
-        assert.match(h.sent[0][2], /If you have already applied, please wait in <#100000000000000004>[\s\S]*If not, apply here: https/, found);
+        assert.match(h.sent[0][2], /\n\nIf you have already applied, hold tight while staff look at your application\. If not, apply here: https/, found);
     }
 });
 

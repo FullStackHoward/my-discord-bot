@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
+const { MessageFlags } = require('discord.js');
 const { Collection } = require('discord.js');
 const { createWaitingRoom, isWaitingRoomComponent } = require('../lib/applications/waiting-room');
 
@@ -244,7 +245,11 @@ test('a reminder goes out 8 hours after joining, in the apply channel and by DM,
     assert.match(text, new RegExp(`<@${A}>: you have not applied to Vice Gamers yet`));
     assert.match(text, /https:\/\/vicegamers\.example\/apply\//);
     assert.match(text, /signed in with the Discord account/);
-    assert.match(text, new RegExp(`referred by a member\\? Say so in <#${ROOM}>`));
+    // Posted in the waiting room itself, so it says "here", after a blank line; links show no preview.
+    assert.match(text, /\n\nAlready applied\?/);
+    assert.match(text, /referred by a member\? Say so here and staff can let you in\./);
+    assert.doesNotMatch(text, /<#/);
+    assert.equal(h.sent[0].flags, MessageFlags.SuppressEmbeds);
     assert.doesNotMatch(text, /removed/, 'no removal is threatened while removals are off');
     assert.equal(h.dms.length, 1);
     assert.equal(h.dms[0][0], A);
@@ -309,7 +314,7 @@ test('with removals on, the reminder gives the time, and they are removed then',
     await h.at(24);
     assert.deepEqual(h.removed.map(one => one[0]), [A]);
     assert.match(h.removed[0][1], /No application within 24 hours/);
-    assert.match(h.dms.at(-1)[1], /You are being removed from Vice Gamers because you have not applied in time.*https:\/\/vicegamers\.example\/apply\//);
+    assert.match(h.dms.at(-1)[1], /You are being removed from Vice Gamers because you have not applied in time\.\n\n[\s\S]*https:\/\/vicegamers\.example\/apply\//);
     assert.ok(h.titles().includes('👋 Removed From the Waiting Room'));
 });
 
