@@ -375,7 +375,7 @@ Do not leave the sweep on with the verification source off: accepted applicants 
 
 ### Applications
 
-People apply on ViceGamers.com and ViceCreators.com, and the Vicers API keeps the applications. `lib/applications/` is the bot's link to them. It posts applications for members to vote on; nobody is messaged, verified or removed yet. It is off until `APPLICATIONS_BOT_SECRET` is set, and posts nothing in a community until that community's applications forum is set in admin. The rules both sides keep are in the API repository, `applications/README.md`, "For the bot".
+People apply on ViceGamers.com and ViceCreators.com, and the Vicers API keeps the applications. `lib/applications/` is the bot's link to them. It posts applications for members to vote on, and gives staff Approve, Deny and Needs info buttons. It is off until `APPLICATIONS_BOT_SECRET` is set, and posts nothing in a community until that community's applications forum is set in admin. The rules both sides keep are in the API repository, `applications/README.md`, "For the bot".
 
 - **Settings** (channels, roles, hours, switches) are edited in Django admin and read every minute. Through an outage the last good copy is used, but reminders and removals count as off once it is 10 minutes old. At startup the PM2 log says what was read and whether the API accepts the secret.
 - **Updates to the API** are saved to disk before they are sent and stay there until the API has answered, through outages and restarts. Updates about one person go in order; one that keeps failing holds up only that person's. Staff are told when the API refuses one, and when any has waited 15 minutes (at most once an hour).
@@ -391,7 +391,16 @@ People apply on ViceGamers.com and ViceCreators.com, and the Vicers API keeps th
 - Flags for staff only, such as a denial in the other community, go to the staff log with a link, never on the post.
 - The referrer named in "Which member referred you?" is looked up among verified members and staff by username, display name and nickname. No match or several matches is a flag.
 - An applicant who already has the verified role before being posted is not posted: their application is closed as waived. Once posted, the role is not taken as a reason, since staff may have just approved them.
-- Once an application closes, the post says how (never the reason or staff note), and is locked and archived. It is deleted when the API says so: some days after the decision, or at once if the answers were erased.
+- Once an application closes, the post says how (never the reason or staff note), loses its buttons, and is locked and archived. It is deleted when the API says so: some days after the decision, or at once if the answers were erased.
+
+**Staff buttons.** On each open post. Anyone can see them; only staff (the bot's staff list, or the staff roles in admin) can use them, checked on every press. Every decision goes to the API first, so one someone else already made, or an application the applicant withdrew, is never acted on: staff are told instead. If the API is slow, the bot goes ahead after 8 seconds and the decision is sent when it answers.
+
+- **Approve** asks to confirm, then records the decision with the vote count and gives the verified role through the same path as `/verify`, which also verifies them in the other server they are in. The API closes their application in the other community. They get a welcome DM if their DMs are open. Refused for someone not in the server.
+- **Deny** opens a form with an optional reason, which the applicant sees, and an optional staff note. The decision is recorded, they are told by DM (with the reason and the link to apply again), then removed from the server: a kick, never a ban, so they can rejoin. `lib/applications/removal.js` is the only place the feature removes anyone, and a test checks it. The staff log gets the details.
+- **Needs info** opens a form for a question, which the applicant sees and answers on their application page. They are pinged in the apply channel (or sent a DM if that is not set), without the question. Their answer is added to the post and the staff log.
+- Someone already verified cannot be approved or denied: their application is closed as "got in another way".
+- Anyone verified another way (`/verify`, automatic verification or the reconciliation) has their open applications in both communities closed the same way, naming the staff member for `/verify`.
+- An approved applicant who is in the server without the verified role a few minutes later is reported to staff once.
 
 The bot needs, in each applications forum: View Channel, Create Posts (Send Messages), Send Messages in Threads, Embed Links, Add Reactions, Read Message History and Manage Threads. Leave "Require tags when posting" off: the bot adds no tags. Staff are told if it cannot post.
 
@@ -537,8 +546,9 @@ an event all deliberately **do not** count.
 
 **Who is exempt** (checked in this order, carrying neither role): bots, the server owner
 and `VICER_ADMIN`, staff, subscribers, boosters, holders of a configured **exception role**,
-anyone added with `/purge-exempt`, and members who joined within
-`ACTIVITY_NEW_MEMBER_GRACE_DAYS`.
+anyone added with `/purge-exempt`, anyone with an open application (known only in a server
+whose applications forum is set, from the last read of the applications), and members who
+joined within `ACTIVITY_NEW_MEMBER_GRACE_DAYS`.
 
 **Exception roles** are the ten `VG_*` / `VC_*` role IDs above — Event Coordinator, Recruiter,
 Star Artist and so on. Each is matched only in its own server, never across servers. Because
@@ -976,6 +986,10 @@ vice-community-bot/
 │   │   ├── index.js                # What the rest of the bot uses: settings, lookups, reports
 │   │   ├── posts.js                # Forum posts, staff-only flags and votes
 │   │   ├── post.js                 # What a post says, within Discord's limits
+│   │   ├── decisions.js            # Approve, Deny and Needs info
+│   │   ├── waiver.js               # Closes the applications of people verified another way
+│   │   ├── removal.js              # The one kick, for Deny and the waiting-room sweep
+│   │   ├── open-applicants.js      # Who has an open application, for activity and /purge
 │   │   ├── api.js                  # Every call to the API, and telling a no from no answer
 │   │   ├── settings.js             # Settings from Django admin, with a saved copy
 │   │   ├── outbox.js               # The saved queue of updates to the API

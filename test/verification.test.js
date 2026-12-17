@@ -513,3 +513,50 @@ test('today: !verify matches any message that starts with it, such as !verifyfoo
 
     assert.deepStrictEqual(actions, [{ grant: ROLES.vgVerified, to: USER }]);
 });
+
+// ---------------------------------------------------------------------------
+// Telling the applications feature
+// ---------------------------------------------------------------------------
+
+test('every verification is reported, with the staff member only when one did it by hand', async () => {
+    const { setVerifiedListener } = require('../lib/verification');
+    const heard = [];
+    setVerifiedListener((member, { byStaffId }) => heard.push([member.guild.id, member.id, byStaffId]));
+    try {
+        addMember(VC, USER);
+        await slashVerify({ by: staffIn(VG, ROLES.vgStaff), target: addMember(VG, USER) });
+        assert.deepStrictEqual(heard, [[VG, USER, STAFF], [VC, USER, undefined]]);
+    } finally {
+        setVerifiedListener(null);
+    }
+});
+
+test('a listener that throws does not stop the verification', async () => {
+    const { setVerifiedListener } = require('../lib/verification');
+    setVerifiedListener(() => { throw new Error('boom'); });
+    try {
+        await slashVerify({ by: staffIn(VG, ROLES.vgStaff), target: addMember(VG, USER) });
+        assert.strictEqual(replyText(), `✅ user-${USER} has been verified!`);
+        assert.deepStrictEqual(logTitles(), ['VG: ✅ Manually Verified']);
+    } finally {
+        setVerifiedListener(null);
+    }
+});
+
+test('somebody with an open application is exempt from activity labels and purges', () => {
+    const activity = require('../lib/activity');
+    const { setOpenApplicants } = require('../lib/applications/open-applicants');
+    const old = Date.now() - 90 * 24 * 60 * 60 * 1000;
+    const member = addMember(VG, USER, { joinedTimestamp: old });
+    try {
+        assert.notStrictEqual(activity.classifyMember(member, VG).exemptReason, 'applicant');
+        setOpenApplicants(VG, [USER]);
+        const verdict = activity.classifyMember(member, VG);
+        assert.deepStrictEqual([verdict.status, verdict.exemptReason], ['exempt', 'applicant']);
+        assert.strictEqual(activity.exemptReasonLabel('applicant'), 'Open application');
+        // Only in the server where the application is open.
+        assert.notStrictEqual(activity.classifyMember(addMember(VC, USER, { joinedTimestamp: old }), VC).exemptReason, 'applicant');
+    } finally {
+        setOpenApplicants(VG, []);
+    }
+});
