@@ -10,13 +10,14 @@ The Minecraft Realm post (the pinned "how to join the Realm" message, managed in
 
 ## Servers
 
-The bot is configured for three Discord servers:
+The bot is configured for two Discord servers:
 
 - **Vice Gamers** — 25+ gaming community
 - **Vice Creators** — 25+ creative community for artists, developers, musicians, and writers
-- **Application Server** — Where prospective members used to apply. People now apply on
-  https://vicegamers.com/apply/ and https://vicecreators.com/apply/, then join the server
-  and wait in its waiting room. The Application Server code below stays until it is removed.
+
+People apply on https://vicegamers.com/apply/ and https://vicecreators.com/apply/, then join
+the server and wait in its waiting room (see "Applications"). The old Application Server and
+its code are gone.
 
 ---
 
@@ -41,22 +42,13 @@ Staff members can manually verify a user using the `!verify` command. Once verif
 
 When a verified member joins a second Vice Community server, the bot automatically grants them the verified role without requiring manual staff action.
 
-There are two auto-verification scenarios:
-
-**From the Application Server to a Main Server:**
-When a member's application is accepted and they join Vice Gamers or Vice Creators, they are automatically verified and receive a welcome DM.
-
-**Between Main Servers:**
 If a verified member of Vice Gamers joins Vice Creators (or vice versa), they are automatically verified in the new server based on their existing status.
 
 ---
 
 ### Welcome DMs
 
-When a member is auto-verified, the bot sends them a direct message. The message content varies depending on the verification source:
-
-- Members coming from the Application Server receive a full welcome message acknowledging their accepted application.
-- Members transferring between main servers receive a brief confirmation of their auto-verification.
+When a member is auto-verified, the bot sends them a brief direct message confirming it.
 
 ---
 
@@ -134,19 +126,6 @@ VC_STAFF_ROLE_2=
 VC_STAFF_USER_1=
 VC_STAFF_USER_2=
 
-# Application Server
-APP_GUILD_ID=
-APP_VERIFIED_ROLE=
-APP_PENDING_ROLE=
-APP_DENIED_ROLE=
-APP_STAFF_ROLE_1=
-APP_STAFF_USER_1=
-APP_CHAT=
-APP_SUBMIT_CHANNEL=
-# Both are on unless set to false. See "Application Server Switches".
-APP_SWEEP_ENABLED=true
-APP_VERIFICATION_SOURCE_ENABLED=true
-
 # Subscription tier roles (Vicer+, Vicer++, Super Vicer). Per server, not synced between
 # servers. They identify subscribers for the Active/Inactive exemption and /purge.
 VG_TIER_VICER_PLUS=
@@ -159,7 +138,6 @@ VC_TIER_SUPER_VICER=
 # Bot log channels
 VG_LOG_CHANNEL=
 VC_LOG_CHANNEL=
-APP_LOG_CHANNEL=
 
 # Vice Radar (squad matching)
 # A server only runs Vice Radar if BOTH of its first two entries are filled in.
@@ -336,48 +314,6 @@ The bot automatically mirrors active scheduled events into each server's dedicat
 
 Make sure the bot has `Send Messages` and `Read Message History` permission in each events channel.
 
-### Application Server Auto-Kick
-
-Once a member is verified in Vice Gamers or Vice Creators, the bot removes them from the Application Server if they still hold the accepted role there. Staff and the server owner are never kicked. If the member already left, or the bot lacks the permission or role position to kick them, the attempt is logged and skipped.
-
-### Application Server Lifecycle Sweep
-
-A third-party bot, **Appy**, owns the application flow on the Application Server. As staff review each application, Appy assigns the applicant one of three roles — Pending, Accepted, or Denied — and DMs accepted applicants an invite link to whichever main server they applied to.
-
-Every hour (and once at startup) this bot sweeps the Application Server and acts on those roles:
-
-| State | Action |
-|---|---|
-| **Denied** | Removed immediately, no grace period. |
-| **Accepted**, already in Vice Gamers or Vice Creators | Nothing. The auto-kick above already handles them. |
-| **Accepted**, in neither main server | Reminded once in `#application-chat` to check their DMs for the invite. Removed if they still haven't joined 24 hours later. |
-| **Pending** | Nothing. Their application is mid-review. |
-| **No application role**, joined over 8 hours ago | Reminded once in `#application-chat` to start an application. Removed if they still haven't applied 24 hours later. |
-
-Bots, staff, and the server owner are excluded from all of it. Each member gets one reminder per condition, never a second, and reminders are posted in the channel — the bot never DMs as part of this. Every reminder and removal posts to `APP_LOG_CHANNEL`.
-
-The bot does not track *which* main server an accepted applicant was invited to. Appy already sent the right link; this bot only checks whether they joined either one.
-
-Reminder timestamps are stored in `application-server-state.json` next to `index.js`, so the 24-hour clocks survive a restart or deploy instead of resetting. The file is created on first write, pruned each sweep of anyone who has left, and is not committed to version control.
-
-Two config notes:
-
-- If `APP_PENDING_ROLE` or `APP_DENIED_ROLE` is unset, the bot cannot tell an applicant under review apart from someone who never applied, so the apply reminder and its removal are disabled rather than risk removing people mid-review. Denied removals and the accepted/join track are unaffected.
-- If `APP_CHAT` is unset or the channel is unreachable, no reminders are sent, and because nobody can be removed without first being reminded, only the Denied removals still run. Both cases warn at startup.
-
-### Application Server Switches
-
-Two `.env` values turn off the two halves of what the bot does with the Application Server. Both are on when unset; set one to `false` and restart to turn it off. The PM2 log states both at every startup.
-
-| Value | When off |
-|---|---|
-| `APP_SWEEP_ENABLED` | The lifecycle sweep above stops: no reminders, and nobody is removed for being denied, not applying or not joining. Outstanding 24-hour clocks are dropped, so turning it back on starts everybody with a new reminder instead of removing them on an old one. |
-| `APP_VERIFICATION_SOURCE_ENABLED` | The Accepted role no longer verifies anybody on the main servers, whether on join, in the hourly reconciliation, or by a staff member running `/verify` on the Application Server. Being verified on one main server still counts on the other. |
-
-The auto-kick after somebody is verified on a main server works either way.
-
-Do not leave the sweep on with the verification source off: accepted applicants would still be told to join a main server, then wait there unverified. Turn the sweep off first, and when going back, turn the source on first. The bot warns about this combination at startup.
-
 ### Applications
 
 People apply on ViceGamers.com and ViceCreators.com, and the Vicers API keeps the applications. `lib/applications/` is the bot's link to them. It posts applications for members to vote on, and gives staff Approve, Deny and Needs info buttons. It is off until `APPLICATIONS_BOT_SECRET` is set, and posts nothing in a community until that community's applications forum is set in admin. The rules both sides keep are in the API repository, `applications/README.md`, "For the bot".
@@ -419,7 +355,7 @@ The messages name the waiting room as a channel (the apply channel if no waiting
 
 Nothing is sent where the apply channel is not set, nor to bots and staff. While a community is not accepting applications, only people who already applied are messaged.
 
-**The waiting room.** Every 10 minutes, for each community, the bot looks at everybody in its server who is not let in (no verified role), and asks the API whether each has an open application in either community. Bots, owners, staff of either server, people let in on another server that counts (the other main server, and the Application Server while it is still a source), and anyone being decided on are left out.
+**The waiting room.** Every 10 minutes, for each community, the bot looks at everybody in its server who is not let in (no verified role), and asks the API whether each has an open application in either community. Bots, owners, staff of either server, people let in on the other main server, and anyone being decided on are left out.
 
 - **Each person has a clock.** It starts at the latest of: joining, applications opening or reopening, their last application closing in either community, losing the verified role, **posting in the waiting room**, reminders being switched on, and the end of an API outage of more than 30 minutes (nobody could apply during it). A post counts in the waiting room in admin, `VG_WAITING_ROOM_CHANNEL` / `VC_WAITING_ROOM_CHANNEL`, the apply channel, and threads in them, but not Discord's own "joined" message.
 - **Reminder**, while reminders are on: `reminder_hours` (8) after the clock started, a mention in the apply channel and a DM. It links the application page, asks whether they applied with a different Discord account, and says a referred person can say so in the waiting room. While removals are on, it also says when they will be removed. At most 20 a run, 10 to a message. A reminder only counts if the channel message went out; the DM is a courtesy.
@@ -655,7 +591,7 @@ Nothing is removed without an explicit confirmation:
 env var, or startup path can trigger a purge or skip the confirmation, and a bot restart
 mid-purge does not resume it. Holding the Inactive role is a label and nothing more.
 
-Outside the Application Server features, `/purge` is one of only two code paths that remove
+`/purge` is one of only two code paths that remove
 a member from a main server. The other is `lib/applications/removal.js`, used by Deny and,
 while its removals are switched on, the waiting room (see "Applications").
 
@@ -920,23 +856,21 @@ deliberate decision rather than something this feature does on its own.
 
 ### Staff Activity Log
 
-Each of the three servers has its own bot log channel (`VG_LOG_CHANNEL`, `VC_LOG_CHANNEL`, `APP_LOG_CHANNEL`). Member lifecycle events are posted there as color-coded embeds so staff can scan a channel at a glance:
+Each server has its own bot log channel (`VG_LOG_CHANNEL`, `VC_LOG_CHANNEL`). Member lifecycle events are posted there as color-coded embeds so staff can scan a channel at a glance:
 
 | Color | Events |
 |---|---|
 | Blurple | Member joined |
 | Green | Auto-verified, manually verified |
-| Orange | Auto-kicked from the Application Server |
 | Red | Operational problems staff need to act on |
 
 Reconciliation entries reuse the join color and are marked with a 🔄 in the title.
 
-Red entries cover anything that silently failed: a verification or auto-kick the bot could not carry out, a misconfigured events channel, a reconciliation pass that was skipped or crashed, and any unhandled error. Problems that aren't specific to one server — a client error, an unhandled rejection, a reconciliation sweep that crashed — are posted to all three channels. Most red entries name the cause (usually a missing permission or the bot's role sitting too low) so the fix is visible without opening the PM2 log.
+Red entries cover anything that silently failed: a verification the bot could not carry out, a misconfigured events channel, a reconciliation pass that was skipped or crashed, and any unhandled error. Problems that aren't specific to one server — a client error, an unhandled rejection, a reconciliation sweep that crashed — are posted to both channels. Most red entries name the cause (usually a missing permission or the bot's role sitting too low) so the fix is visible without opening the PM2 log.
 
 Notes on coverage:
 
-- Application Server activity — joins, auto-kicks, and kick failures — goes to `APP_LOG_CHANNEL`, not to the main server the member was verified in.
-- Members leaving a server are **not** logged, in any of the three servers.
+- Members leaving a server are **not** logged, in either server.
 - A reconciliation pass that finds nothing to correct posts nothing.
 
 Deliberately console-only, to keep the channels scannable:
@@ -944,7 +878,7 @@ Deliberately console-only, to keep the channels scannable:
 - Failed welcome DMs (a member with DMs closed) — common, and not actionable.
 - A guild the bot cannot resolve at all — the log channel lookup would fail the same way.
 - A member joining a server with no config entry — there is no log channel to post to.
-- Per-check tracing inside the verification lookup — fires on every join across all three servers.
+- Per-check tracing inside the verification lookup — fires on every join on either server.
 - A failed cleanup of an expired event post, and a reconciliation pass skipped because one is already running.
 - `!verify` and `!announce` failures — these already reply in the channel where the command was run.
 
@@ -970,7 +904,7 @@ When inviting the bot to a server, the following permissions are required:
 - Embed Links (required in every log channel — all staff logs are embeds)
 - Read Message History
 - Manage Events (required for planned event sync feature)
-- Kick Members (required on the Application Server for the auto-kick, and on the main servers for `/purge`, Deny and the waiting room)
+- Kick Members (for `/purge`, Deny and the waiting room)
 - Attach Files (required in every log channel — long activity, purge and gamer ID lists are posted as `.txt` attachments)
 - Manage Messages in the gamer ID forum (to delete departed members' posts), plus Manage Threads if a thread has to be unarchived to delete in it
 - View Channel, Read Message History and Manage Threads in each introductions forum (to delete departed members' threads)
@@ -1019,10 +953,9 @@ vice-community-bot/
 │   ├── config.js                   # Everything derived from .env
 │   ├── utils.js                    # Guild/role/permission helpers
 │   ├── staff-log.js                # Staff log channel embeds
-│   ├── verification.js             # The verified role, every route to it + Application Server exit (Feature A)
+│   ├── verification.js             # The verified role, every route to it
 │   ├── subscriber-tier.js          # Subscriber detection from tier roles, used by activity exemption
 │   ├── reconciliation.js           # Hourly reconciliation (Feature C)
-│   ├── application-sweep.js        # Application Server lifecycle (Feature D)
 │   ├── applications/
 │   │   ├── index.js                # What the rest of the bot uses: settings, lookups, reports
 │   │   ├── posts.js                # Forum posts, staff-only flags and votes

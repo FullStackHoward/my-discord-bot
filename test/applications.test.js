@@ -11,7 +11,7 @@ const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'applications-'));
 after(() => fs.rmSync(DIR, { recursive: true, force: true }));
 Object.assign(process.env, { APPLICATIONS_DATA_DIR: DIR, BOT_API_SECRET: 'shared', APPLICATIONS_BOT_SECRET: 'own' });
 
-const { VG, VC, APP, OWNER, logs, reset, ROLES, guilds, addMember, discordError } = require('./support/membership');
+const { VG, VC, OWNER, logs, reset, ROLES, guilds, addMember, discordError } = require('./support/membership');
 
 const APPLICANT = '970000000000000002';
 const STAFF = '970000000000000003';
@@ -180,12 +180,11 @@ test('the main chat is the Member of the Week channel, else the weekly digest ch
 test('before a removal, every server that lets people in is asked, and only "unknown member" means not there', async () => {
     const { checkElsewhere } = applications.waitingRoomChecks;
     assert.strictEqual(await checkElsewhere(APPLICANT, VG), 'clear');
-    assert.ok(guilds[VC].forcedFetches >= 1 && guilds[APP].forcedFetches >= 1, 'asked Discord, not the cache');
+    assert.ok(guilds[VC].forcedFetches >= 1, 'asked Discord, not the cache');
 
     const cases = [
         ['verified in the other main server', () => addMember(VC, APPLICANT, { roles: [ROLES.vcVerified] }), 'accepted'],
         ['staff in the other main server', () => addMember(VC, APPLICANT, { roles: [ROLES.vcStaff] }), 'accepted'],
-        ['accepted on the Application Server', () => addMember(APP, APPLICANT, { roles: [ROLES.accepted] }), 'accepted'],
         ['waiting in the other main server too', () => addMember(VC, APPLICANT), 'clear'],
         ['Discord does not answer', () => { guilds[VC].fetchOne = async () => { throw discordError(0, 'timed out'); }; }, 'unsure'],
         ['the other server cannot be reached', () => { require('./support/membership').client.guilds.cache.delete(VC); }, 'unsure']
@@ -204,7 +203,7 @@ test('the waiting room reads complete member lists of every server that lets peo
     addMember(VG, APPLICANT);
     addMember(VC, STAFF, { roles: [ROLES.vcVerified] });
     const { lists, own, failed } = await memberLists(VG);
-    assert.deepStrictEqual([...lists.keys()], [VG, VC, APP]);
+    assert.deepStrictEqual([...lists.keys()], [VG, VC]);
     assert.strictEqual(own, lists.get(VG).members);
     assert.strictEqual(failed, null);
     assert.strictEqual(acceptedElsewhere(STAFF, VG, lists), true);
