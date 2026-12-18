@@ -5,8 +5,6 @@ const client = require('./lib/client');
 const {
     BOT_TOKEN,
     RECONCILIATION_INTERVAL_MS,
-    APPLICATION_SWEEP_INTERVAL_MS,
-    APPLICATION_SWEEP_START_DELAY_MS,
     EVENT_REMINDER_CHECK_INTERVAL_MS,
     ACTIVITY_STATE_FLUSH_INTERVAL_MS,
     ACTIVITY_VOICE_TICK_INTERVAL_MS,
@@ -25,7 +23,6 @@ const { sendStaffLogToAllServers, errorField } = require('./lib/staff-log');
 const { warnAboutMissingConfig } = require('./lib/utils');
 const verification = require('./lib/verification');
 const reconciliation = require('./lib/reconciliation');
-const applicationSweep = require('./lib/application-sweep');
 const events = require('./lib/events');
 const slashCommands = require('./lib/slash-commands');
 const prefixCommands = require('./lib/prefix-commands');
@@ -47,7 +44,6 @@ client.once('ready', () => {
     console.log(`Configured for ${Object.keys(SERVER_CONFIGS).length} server(s)`);
 
     warnAboutMissingConfig();
-    applicationSweep.loadApplicationState();
     events.loadEventReminderState();
 
     void slashCommands.registerSlashCommands();
@@ -61,13 +57,6 @@ client.once('ready', () => {
     setInterval(() => {
         void reconciliation.runReconciliation();
     }, RECONCILIATION_INTERVAL_MS);
-
-    setTimeout(() => {
-        void applicationSweep.runApplicationSweep();
-        setInterval(() => {
-            void applicationSweep.runApplicationSweep();
-        }, APPLICATION_SWEEP_INTERVAL_MS);
-    }, APPLICATION_SWEEP_START_DELAY_MS);
 
     void events.runEventReminderSweep();
     setInterval(() => {
@@ -90,8 +79,7 @@ client.once('ready', () => {
 
     void activitySeeding.runSeedingForAllGuilds();
 
-    // Offset from the other full-member-list jobs: reconciliation runs at boot and the
-    // application sweep 5 minutes in.
+    // Offset from reconciliation, the other full-member-list job, which runs at boot.
     setTimeout(() => {
         void activityRoleSweep.runActivityRoleSweep();
         setInterval(() => {

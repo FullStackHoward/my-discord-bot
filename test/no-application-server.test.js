@@ -1,5 +1,5 @@
-// Running with no Application Server: APP_GUILD_ID unset, as after the server is deleted.
-// Each check loads the real config in a fresh process, since config reads .env once.
+// The Application Server is gone (deleted Dec 17, 2026), and so is its code. Each check
+// loads the real config in a fresh process, since config reads .env once.
 
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
@@ -32,32 +32,36 @@ const CONFIG_SCRIPT = `
     }));
 `;
 
-test('no Application Server: only the two main servers are configured', () => {
-    const out = JSON.parse(run(CONFIG_SCRIPT).stdout);
+test('only the two main servers are configured, even with old APP_* values left in .env', () => {
+    const leftovers = { APP_GUILD_ID: APP, APP_VERIFIED_ROLE: '930000000000000031', APP_LOG_CHANNEL: '930000000000000043' };
 
-    assert.deepStrictEqual(out.servers.sort(), [VG, VC].sort());
-    assert.deepStrictEqual(out.all, [VG, VC]);
-    assert.deepStrictEqual(out.logs.sort(), [VG, VC].sort());
+    for (const extra of [{}, leftovers]) {
+        const out = JSON.parse(run(CONFIG_SCRIPT, extra).stdout);
+        assert.deepStrictEqual(out.servers.sort(), [VG, VC].sort());
+        assert.deepStrictEqual(out.all, [VG, VC]);
+        assert.deepStrictEqual(out.logs.sort(), [VG, VC].sort());
+    }
 });
 
-test('with an Application Server: all three servers are configured', () => {
-    const out = JSON.parse(run(CONFIG_SCRIPT, { APP_GUILD_ID: APP }).stdout);
-
-    assert.deepStrictEqual(out.servers.sort(), [VG, VC, APP].sort());
-    assert.deepStrictEqual(out.all, [VG, VC, APP]);
-});
-
-test('no Application Server: startup says so once, with no APP_* warnings', () => {
+test('startup says nothing about an Application Server', () => {
     const result = run(`
         const u = require("./lib/utils");
         u.warnAboutMissingConfig();
-        console.log("LABEL:" + u.guildLabel(undefined));
-    `);
+        console.log("LABEL:" + u.guildLabel("${APP}"));
+    `, { APP_GUILD_ID: APP });
     const output = result.stdout + result.stderr;
 
-    assert.match(output, /No Application Server configured \(APP_GUILD_ID is unset\)/);
-    assert.doesNotMatch(output, /No APP_(PENDING_ROLE|DENIED_ROLE|CHAT|SUBMIT_CHANNEL) configured/);
-    assert.doesNotMatch(output, /Application Server sweep is/);
-    assert.doesNotMatch(output, /log channel configured for (undefined|the Application Server)/);
-    assert.doesNotMatch(output, /LABEL:the Application Server/);
+    assert.doesNotMatch(output, /Application Server|APP_/);
+    assert.match(output, new RegExp(`LABEL:${APP}`));
+});
+
+test('no Application Server code is left in the bot', () => {
+    const fs = require('node:fs');
+    const root = path.join(__dirname, '..');
+    const files = ['index.js', ...fs.readdirSync(path.join(root, 'lib'), { recursive: true })
+        .filter(name => name.endsWith('.js')).map(name => path.join('lib', name))];
+    const found = files.filter(name => /APP_GUILD_ID|Application Server|application-sweep|maybeKickFromApplicationServer/
+        .test(fs.readFileSync(path.join(root, name), 'utf8')));
+
+    assert.deepStrictEqual(found, []);
 });

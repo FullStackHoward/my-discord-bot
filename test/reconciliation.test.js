@@ -6,7 +6,7 @@ const { test, beforeEach } = require('node:test');
 const assert = require('node:assert');
 const { GatewayRateLimitError } = require('@discordjs/util');
 const {
-    VG, VC, APP, ROLES, STAFF_USERS, OWNER,
+    VG, VC, ROLES, STAFF_USERS, OWNER,
     client, guilds, actions, logs,
     reset, addMember, logTitles, discordError
 } = require('./support/membership');
@@ -14,12 +14,6 @@ const { runReconciliation } = require('../lib/reconciliation');
 
 const USER = '940000000000000001';
 const OTHER = '940000000000000002';
-
-const APP_KICK = {
-    kick: USER,
-    from: APP,
-    reason: 'Verified in a main Vice Community server - application cycle complete'
-};
 
 beforeEach(reset);
 
@@ -46,24 +40,9 @@ test('the same works from Vice Gamers into Vice Creators', async () => {
     assert.deepStrictEqual(actions, [{ grant: ROLES.vcVerified, to: USER }]);
 });
 
-test('an accepted applicant is verified on both main servers and kicked from the Application Server once', async () => {
-    addMember(VG, USER);
-    addMember(VC, USER);
-    addMember(APP, USER, { roles: [ROLES.accepted] });
-
-    await runReconciliation();
-
-    assert.deepStrictEqual(actions, [
-        { grant: ROLES.vgVerified, to: USER },
-        APP_KICK,
-        { grant: ROLES.vcVerified, to: USER }
-    ]);
-});
-
 test('members verified nowhere else, or already verified here, are left alone', async () => {
     addMember(VG, USER);
     addMember(VC, USER);
-    addMember(APP, USER, { roles: [ROLES.pending] });
     addMember(VG, OTHER, { roles: [ROLES.vgVerified] });
     addMember(VC, OTHER, { roles: [ROLES.vcVerified] });
 
@@ -89,15 +68,6 @@ test('staff, bots and the owner are skipped', async () => {
     assert.deepStrictEqual(logTitles(), []);
 });
 
-test('a verified member who lacks the Accepted role on the Application Server is not granted it', async () => {
-    addMember(VG, USER, { roles: [ROLES.vgVerified] });
-    addMember(APP, USER);
-
-    await runReconciliation();
-
-    assert.deepStrictEqual(actions, []);
-});
-
 for (const [problem, breakRole] of [
     ['is missing', guild => guild.roles.cache.delete(ROLES.vgVerified)],
     ['sits level with the bot', guild => { guild.roles.cache.get(ROLES.vgVerified).position = 10; }]
@@ -119,10 +89,10 @@ for (const [problem, breakRole] of [
     });
 }
 
-test('a grant that fails is logged, does not kick, and does not stop the next member', async () => {
+test('a grant that fails is logged and does not stop the next member', async () => {
     addMember(VG, USER, { addError: new Error('Missing Permissions') });
     addMember(VG, OTHER);
-    addMember(APP, USER, { roles: [ROLES.accepted] });
+    addMember(VC, USER, { roles: [ROLES.vcVerified] });
     addMember(VC, OTHER, { roles: [ROLES.vcVerified] });
 
     await runReconciliation();
@@ -178,10 +148,7 @@ test('a rate-limited member fetch waits as long as Discord asks before its retry
     assert.deepStrictEqual(actions, [{ grant: ROLES.vgVerified, to: USER }]);
 });
 
-test('a server whose member fetch keeps failing is skipped with a log, and the others still run', async () => {
-    // Accepted, so still due the role on Vice Gamers.
-    addMember(VG, USER);
-    addMember(APP, USER, { roles: [ROLES.accepted] });
+test('a server whose member fetch keeps failing is skipped with a log, and nobody is granted on its word', async () => {
     // Only verified on the server that failed, so this pass cannot know.
     addMember(VG, OTHER);
     addMember(VC, OTHER, { roles: [ROLES.vcVerified] });
@@ -190,7 +157,7 @@ test('a server whose member fetch keeps failing is skipped with a log, and the o
     await runReconciliation();
 
     assert.strictEqual(guilds[VC].listFetches, 2);
-    assert.deepStrictEqual(actions, [{ grant: ROLES.vgVerified, to: USER }, APP_KICK]);
+    assert.deepStrictEqual(actions, []);
     assert.strictEqual(logTitles()[0], 'VC: ⚠️ Reconciliation Skipped');
     assert.strictEqual(logs[0].fields[0].value, 'timed out');
 });
@@ -222,94 +189,13 @@ test('today: a member list that came back short is trusted, so anyone missing fr
 });
 
 // ---------------------------------------------------------------------------
-// Application Server cleanup
-// ---------------------------------------------------------------------------
-
-for (const [name, guildId, role] of [['Vice Gamers', VG, ROLES.vgVerified], ['Vice Creators', VC, ROLES.vcVerified]]) {
-    test(`cleanup: an accepted applicant already verified on ${name} is kicked from the Application Server`, async () => {
-        addMember(guildId, USER, { roles: [role] });
-        addMember(APP, USER, { roles: [ROLES.accepted] });
-
-        await runReconciliation();
-
-        assert.deepStrictEqual(actions, [APP_KICK]);
-        assert.deepStrictEqual(logTitles(), ['APP: 👢 Auto-Kicked from Application Server']);
-        assert.strictEqual(logs[0].fields[0].value, `Verified on ${name} - application cycle complete.`);
-    });
-}
-
-test('cleanup: somebody verified on both main servers is kicked once', async () => {
-    addMember(VG, USER, { roles: [ROLES.vgVerified] });
-    addMember(VC, USER, { roles: [ROLES.vcVerified] });
-    addMember(APP, USER, { roles: [ROLES.accepted], kickable: false });
-
-    await runReconciliation();
-
-    // Not kickable, so a second attempt would show up as a second log.
-    assert.deepStrictEqual(logTitles(), ['APP: ⚠️ Auto-Kick Failed']);
-});
-
-test('cleanup: an accepted applicant who has not joined a main server stays', async () => {
-    addMember(APP, USER, { roles: [ROLES.accepted] });
-
-    await runReconciliation();
-
-    assert.deepStrictEqual(actions, []);
-});
-
-test('cleanup: without the Accepted role, a verified member stays on the Application Server', async () => {
-    addMember(VG, USER, { roles: [ROLES.vgVerified] });
-    addMember(APP, USER, { roles: [ROLES.pending] });
-
-    await runReconciliation();
-
-    assert.deepStrictEqual(actions, []);
-});
-
-test('cleanup: staff, bots and the owner stay', async () => {
-    addMember(APP, USER, { roles: [ROLES.accepted, ROLES.appStaff] });
-    addMember(APP, STAFF_USERS[APP], { roles: [ROLES.accepted] });
-    addMember(APP, OTHER, { bot: true, roles: [ROLES.accepted] });
-    addMember(APP, OWNER, { roles: [ROLES.accepted] });
-
-    for (const id of [USER, STAFF_USERS[APP], OTHER, OWNER]) {
-        addMember(VG, id, { roles: [ROLES.vgVerified] });
-    }
-
-    await runReconciliation();
-
-    assert.deepStrictEqual(actions, []);
-});
-
-test('cleanup: nobody is kicked on the word of a main server whose member fetch failed', async () => {
-    addMember(VG, USER, { roles: [ROLES.vgVerified] });
-    addMember(APP, USER, { roles: [ROLES.accepted] });
-    guilds[VG].fetchList = () => { throw new Error('timed out'); };
-
-    await runReconciliation();
-
-    assert.deepStrictEqual(actions, []);
-});
-
-test('cleanup: a failed Application Server fetch means no cleanup this pass', async () => {
-    addMember(VG, USER, { roles: [ROLES.vgVerified] });
-    addMember(APP, USER, { roles: [ROLES.accepted] });
-    guilds[APP].fetchList = () => { throw discordError(0, 'timed out'); };
-
-    await runReconciliation();
-
-    assert.deepStrictEqual(actions, []);
-    assert.deepStrictEqual(logTitles(), ['APP: ⚠️ Reconciliation Skipped']);
-});
-
-// ---------------------------------------------------------------------------
 // The pass itself
 // ---------------------------------------------------------------------------
 
 test('a second pass started while one is running does nothing', async () => {
     await Promise.all([runReconciliation(), runReconciliation()]);
 
-    assert.deepStrictEqual([VG, VC, APP].map(id => guilds[id].listFetches), [1, 1, 1]);
+    assert.deepStrictEqual([VG, VC].map(id => guilds[id].listFetches), [1, 1]);
 });
 
 test('a pass that stops early tells every server and does not block the next one', async () => {
@@ -323,8 +209,7 @@ test('a pass that stops early tells every server and does not block the next one
     assert.deepStrictEqual(actions, []);
     assert.deepStrictEqual(logTitles(), [
         'VG: ⚠️ Reconciliation Sweep Failed',
-        'VC: ⚠️ Reconciliation Sweep Failed',
-        'APP: ⚠️ Reconciliation Sweep Failed'
+        'VC: ⚠️ Reconciliation Sweep Failed'
     ]);
 
     guilds[VG].roles.cache = cache;

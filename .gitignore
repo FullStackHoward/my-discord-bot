@@ -3,7 +3,6 @@ node_modules/
 .idea/
 
 # Runtime state, not source
-application-server-state.json
 event-reminder-state.json
 data/radar-phrases.json
 activity-state.json
@@ -23,6 +22,8 @@ radar-dm-games-state.json.tmp
 arcade-state.json
 motw-state.json
 motw-state.json.corrupt-*
+# Left on the server by the old Application Server sweep
+application-server-state.json
 # Left on the server by the Minecraft Realm post, which moved to ViceCraft Bot
 minecraft-state.json
 minecraft-state.json.corrupt-*
