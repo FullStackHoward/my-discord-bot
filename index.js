@@ -79,8 +79,7 @@ client.once('ready', () => {
 
     void activitySeeding.runSeedingForAllGuilds();
 
-    // Offset from the other full-member-list jobs: reconciliation runs at boot and the
-    // application sweep 5 minutes in.
+    // Offset from reconciliation, the other full-member-list job, which runs at boot.
     setTimeout(() => {
         void activityRoleSweep.runActivityRoleSweep();
         setInterval(() => {

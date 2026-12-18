@@ -379,7 +379,7 @@ The saved settings, the queue, the post state and the waiting room are `applicat
 
 Every hour (and once at startup) the bot sweeps both main servers to catch anything the live event handlers missed during downtime or a transient API failure:
 
-- Members accepted elsewhere but missing the verified role get it granted, then the auto-kick above runs for them.
+- Members verified on the other main server but missing the verified role here get it granted.
 
 Bots, staff, and server owners are skipped. Every correction posts to the server's bot log channel.
 
@@ -1030,7 +1030,6 @@ vice-community-bot/
 │       └── copy.js                 # Every user-facing string
 ├── data/
 │   └── radar-phrases.json          # Vice Radar copy (never committed; edit live on the server)
-├── application-server-state.json   # Runtime reminder state (never committed)
 ├── event-reminder-state.json       # Runtime reminder state (never committed)
 ├── activity-state.json             # Activity timestamps and exemptions (never committed)
 ├── purge-log.jsonl                 # Permanent per-member purge record (never committed)
