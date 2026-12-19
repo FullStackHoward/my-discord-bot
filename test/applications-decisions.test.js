@@ -366,14 +366,6 @@ test('Deny opens a form, then tells them, removes them and logs it', async () =>
     assert.equal(h.changedTo[0].status, 'denied');
 });
 
-test('a denial names the person in plain text, since a mention of someone removed may not show', async () => {
-    // They already left: the name comes from the application, with formatting made harmless.
-    const h = harness({ chat: true, inServer: false, app: application({ username: 'big_*boss*' }) });
-    await h.press('app:deny-form:7').run();
-    const post = h.events.find(one => one[0] === 'channel' && one[1] === CHAT)[2];
-    assert.match(post, /^\*\*big\\_\\\*boss\\\*\*\* \(<@\d+>\)'s application to Vice Gamers was not accepted\.$/);
-});
-
 test('Deny still works when they left, or their DMs are closed, or the kick fails', async () => {
     let h = harness({ inServer: false });
     let p = h.press('app:deny-form:7');
@@ -449,24 +441,22 @@ test('an approval is announced in the main chat, mentioning them', async () => {
     assert.deepEqual(h.events.map(one => one[0]), ['report', 'role', 'dm', 'channel']);
 });
 
-test('a denial is announced in the main chat, with the reason if there is one', async () => {
-    let h = harness({ chat: true });
-    let p = h.press('app:deny:7');
-    await p.run();
-    assert.equal(p.replies[0][1].components[0].components[0].label, 'Reason, shown to them and in main chat');
-    assert.ok(p.replies[0][1].components[0].components[0].label.length <= 45);
+test('a denial is never posted in the main chat, even when the website is slow', async () => {
+    for (const options of [{}, { slow: true }, { inServer: false }]) {
+        const h = harness({ chat: true, ...options });
+        let p = h.press('app:deny:7');
+        await p.run();
+        assert.equal(p.replies[0][1].components[0].components[0].label, 'Reason, shown to the applicant');
+        assert.doesNotMatch(JSON.stringify(p.replies), /main chat/);
 
-    p = h.press('app:deny-form:7', { values: { reason: 'Under 18 @everyone', note: 'private words' } });
-    await p.run();
-    const post = h.events.find(one => one[0] === 'channel' && one[1] === CHAT);
-    assert.equal(post[2], `**newbie** (<@${APPLICANT}>)'s application to Vice Gamers was not accepted.\n**Reason:** Under 18 @everyone`);
-    assert.deepEqual(post[3], { parse: [], users: [APPLICANT] });
-    assert.doesNotMatch(JSON.stringify(h.events), /private words/);
-
-    h = harness({ chat: true });
-    p = h.press('app:deny-form:7');
-    await p.run();
-    assert.equal(h.events.find(one => one[1] === CHAT)[2], `**newbie** (<@${APPLICANT}>)'s application to Vice Gamers was not accepted.`);
+        p = h.press('app:deny-form:7', { values: { reason: 'Under 18' } });
+        await p.run();
+        assert.match(h.last(p.replies), /Denied/);
+        assert.doesNotMatch(h.last(p.replies), /main chat/);
+        assert.equal(h.events.some(one => one[0] === 'channel'), false);
+        assert.deepEqual(h.savedForLater, [], 'nothing kept to post later');
+        assert.equal(h.alerts[0].title, '❌ Application Denied', 'staff still have the log');
+    }
 });
 
 test('nothing goes to the main chat when it is not set, or for a refused decision', async () => {
@@ -479,7 +469,7 @@ test('nothing goes to the main chat when it is not set, or for a refused decisio
     assert.equal(h.events.some(one => one[0] === 'channel'), false);
 
     h = harness({ chat: true, refused: 'already_closed' });
-    p = h.press('app:deny-form:7', { values: { reason: 'no' } });
+    p = h.press('app:approve-yes:7', { ephemeralMessage: true });
     await p.run();
     assert.equal(h.events.some(one => one[0] === 'channel'), false);
 
@@ -491,7 +481,7 @@ test('nothing goes to the main chat when it is not set, or for a refused decisio
 
 test('the main chat waits for the website to accept the decision', async () => {
     const slow = harness({ chat: true, slow: true });
-    const p = slow.press('app:deny-form:7', { values: { reason: 'no' } });
+    const p = slow.press('app:approve-yes:7', { ephemeralMessage: true });
     await p.run();
     assert.equal(slow.events.some(one => one[1] === CHAT), false);
     assert.match(slow.last(p.replies), /It will be posted in the main chat once the website confirms\./);
@@ -500,7 +490,7 @@ test('the main chat waits for the website to accept the decision', async () => {
 test('a decision the website refuses after a slow answer is never announced', async () => {
     let answer;
     const h = harness({ chat: true, decidedLater: new Promise(resolve => { answer = resolve; }) });
-    const p = h.press('app:deny-form:7', { values: { reason: 'no' } });
+    const p = h.press('app:approve-yes:7', { ephemeralMessage: true });
     await p.run();
     answer({ outcome: 'refused', status: 409, code: 'already_closed' });
     await new Promise(resolve => setTimeout(resolve, 5));
@@ -558,7 +548,7 @@ test('a website answer that comes while the role is given is used at once', asyn
     assert.doesNotMatch(h.last(p.replies), /once the website confirms/);
 });
 
-test('with the real outbox, a post waiting for the website survives a restart, for approve and deny', async () => {
+test('with the real outbox, a post waiting for the website survives a restart', async () => {
     const { createOutbox } = require('../lib/applications/outbox');
     const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'decisions-outbox-'));
     const file = path.join(dir, 'outbox.json');
@@ -566,8 +556,7 @@ test('with the real outbox, a post waiting for the website survives a restart, f
     console.warn = () => {};
     try {
         for (const [action, values, expected] of [
-            ['app:approve-yes:7', {}, `🎉 Please welcome <@${APPLICANT}>, the newest member of Vice Gamers!`],
-            ['app:deny-form:7', { reason: 'Too new <@&1> @everyone' }, `**newbie** (<@${APPLICANT}>)'s application to Vice Gamers was not accepted.\n**Reason:** Too new <@&1> @everyone`]
+            ['app:approve-yes:7', {}, `🎉 Please welcome <@${APPLICANT}>, the newest member of Vice Gamers!`]
         ]) {
             fs.rmSync(file, { force: true });
             // The API is down: nothing it is sent gets through.
