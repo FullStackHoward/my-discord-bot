@@ -242,6 +242,18 @@ MOTW_ENABLED=
 # Optional, comma separated. Not counted, in addition to ACTIVITY_IGNORED_CHANNELS.
 MOTW_IGNORED_CHANNELS=
 
+# Question of the Day and Would You Rather. Optional channels: blank uses that server's
+# Member of the Week channel. A server runs it when either resolves.
+VG_QOTD_CHANNEL=
+VC_QOTD_CHANNEL=
+# Must be exactly "true" to post. Until then each slot writes a staff-log rehearsal.
+QOTD_ENABLED=
+# Optional, Eastern clock (LOBBY_TZ), both servers. Defaults: 10:00 AM and 6:00 PM.
+QOTD_HOUR=10
+QOTD_MINUTE=0
+WYR_HOUR=18
+WYR_MINUTE=0
+
 # LFG lobbies. A server runs them only when its LFG channel is set; with it blank the
 # whole feature is dormant and registers no commands.
 VG_LFG_CHANNEL=
@@ -726,6 +738,61 @@ channel, restart, check `/motw status`, let one Monday run tracking-only and com
 with `/motw standings` taken just before 9:00, then set `MOTW_ENABLED=true` and restart. Setting it
 up just after a Monday boundary avoids a partial first week.
 
+### Question of the Day and Would You Rather
+
+Two posts a day in each server's main chat (`VG_QOTD_CHANNEL` / `VC_QOTD_CHANNEL`, or the Member
+of the Week channel when those are blank): a **Question of the Day at 10:00 AM** and a **Would You
+Rather at 6:00 PM**, on the Eastern clock all year (`LOBBY_TZ`), so the times do not move with
+daylight saving. Each server has its own question sets, uploaded with `/qotd`.
+
+- **The posts.** The Question of the Day is an embed with the question and the footer "Answer right
+  here in chat", with the set's name in front for a seasonal set. There is no thread, so replies
+  stay in the main chat (and count toward Member of the Week and activity like any message). The
+  Would You Rather is an embed with both options, and the bot adds 🅰️ then 🅱️ to vote with. The
+  bot's own reactions add one to each count, and Discord cannot stop a member voting for both.
+- **Nobody is pinged.** Every post sends with no allowed mentions, and uploads reject `@everyone`,
+  `@here`, mention syntax and curly-brace placeholders like `{name}` outright.
+- **Sets** live in `data/qotd-sets.json` (gitignored, so back them up with `/qotd export`). It is
+  read fresh on every draw, so uploads and hand edits apply without a restart. A set is either a
+  base set or seasonal, with a yearly `MM-DD` to `MM-DD` window (inclusive, Eastern date; a start
+  after the end wraps the new year; `02-29` is refused).
+- **What gets posted.** While a seasonal set's window is open it supplies every post until it is
+  used up, then base sets fill in. Nothing repeats until its set has gone through every item: base
+  sets then start over, and a seasonal set starts over the next season. Sets are picked weighted by
+  what they have left, and the same tag is avoided twice in a row when another is available (so the
+  Creators questions move between music, art, development and so on).
+- **Tracking-only until `QOTD_ENABLED=true`.** Each slot then writes one staff-log rehearsal a day
+  with a sample, and nothing is posted or used up.
+- **Never twice.** A slot is marked handled for the day as soon as its post is sent, before the
+  reactions, and written to disk straight away. A missing channel, a missing permission (View
+  Channel, Send Messages, Embed Links) or a failed send is retried every minute, logged once an
+  hour. After downtime a missed Question of the Day is still posted until 6:00 PM and a Would You
+  Rather until midnight; after that the slot is skipped and logged. With no sets, it logs once and
+  posts nothing. State is in `qotd-state.json` (ids only).
+
+`/qotd` (owner only, every reply ephemeral, acts on the server it is run in):
+
+| Subcommand | What it does |
+|---|---|
+| `upload file name type [mode] [window_start] [window_end]` | Adds a `.csv` or `.json` file (1 MB, 5,000 items a set) to a set, creating it if needed. CSV needs a header: `text,tag` for Question of the Day, `a,b,tag` (or `option_a,option_b`) for Would You Rather; `tag` is optional. JSON is an array of the same objects, or a `/qotd export` file. Replies with what was added, duplicates, every rejected line and why, and the first three items. `mode: replace` swaps out every item after a Confirm button; questions already in the set keep their place in the rotation. |
+| `sets` | Every set: type, enabled, window and whether it is open today, item count, items left. |
+| `toggle name` | Enable or disable a set. |
+| `window name [window_start] [window_end]` | Set a window, or leave both blank to make it a base set. |
+| `delete name` | Delete a set, after a Confirm button. |
+| `preview type` | Which seasonal sets are open today and a sample post. Uses nothing up. |
+| `post-now type` | Posts the next one now and marks today's slot handled, so the schedule does not post it again. Works with `QOTD_ENABLED` off, for testing in a test channel. |
+| `export [name]` | One JSON file per set, which `/qotd upload` takes back, with the options to restore each. |
+
+Dedupe ignores case, spacing and punctuation, and a Would You Rather with its options swapped counts
+as the same one. Text with a link is accepted with a warning.
+
+**Rollout:** deploy with `QOTD_ENABLED` unset (optionally with `VG_QOTD_CHANNEL` and
+`VC_QOTD_CHANNEL` pointing at private test channels), check the startup line in the staff log and
+that `/qotd` appears, upload the starter sets, check `/qotd sets` and `/qotd preview`, then
+`/qotd post-now` each type in the test channel. Point the channels at the main chat (or blank them
+to use the Member of the Week channel), set `QOTD_ENABLED=true` and restart. Turn the old QOTD and
+Would You Rather bots off first, or the chat gets both.
+
 ### LFG Lobbies
 
 Helps members with awkward schedules line up games together. Everything is bot-side: the
@@ -909,6 +976,7 @@ When inviting the bot to a server, the following permissions are required:
 - Manage Messages in the gamer ID forum (to delete departed members' posts), plus Manage Threads if a thread has to be unarchived to delete in it
 - View Channel, Read Message History and Manage Threads in each introductions forum (to delete departed members' threads)
 - In each Member of the Week channel: Send Messages and Embed Links. The bot's role must sit above the Member of the Week role
+- In each Question of the Day channel: View Channel, Send Messages and Embed Links, plus Add Reactions and Read Message History for the Would You Rather votes
 - In the LFG channel: Send Messages, Embed Links, Create Public Threads, Send Messages in Threads, Read Message History, and Manage Messages — which covers editing the board, deleting finished cards, pinning the board, and removing stray posts when the channel guard is on (plus Pin Messages, if Discord lists it as a separate permission)
 - In the Vice Radar channel: Create Private Threads and Send Messages in Threads (for the group chat the Radar DM offers)
 - In the Vice Radar **callout** channel, when it is a different one: Send Messages and Embed Links (the public callout and the weekly top 5 digest)
