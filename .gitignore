@@ -22,6 +22,11 @@ radar-dm-games-state.json.tmp
 arcade-state.json
 motw-state.json
 motw-state.json.corrupt-*
+qotd-state.json
+qotd-state.json.corrupt-*
+qotd-state.json.tmp
+data/qotd-sets.json
+data/qotd-sets.json.tmp
 # Left on the server by the old Application Server sweep
 application-server-state.json
 # Left on the server by the Minecraft Realm post, which moved to ViceCraft Bot

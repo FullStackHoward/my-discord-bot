@@ -35,6 +35,7 @@ const activityRoleSweep = require('./lib/activity/role-sweep');
 const gamerId = require('./lib/gamer-id');
 const introductions = require('./lib/introductions');
 const motw = require('./lib/motw');
+const qotd = require('./lib/qotd');
 const lobby = require('./lib/lobby');
 const applications = require('./lib/applications');
 
@@ -157,6 +158,19 @@ client.once('ready', () => {
         void motw.runMotwTick();
         setInterval(() => {
             void motw.runMotwTick();
+        }, 60 * 1000);
+    }
+
+    // Question of the Day and Would You Rather. Same shape again: an immediate tick, so a
+    // restart at 10:05 catches up, then one a minute. A slot is marked handled as soon as
+    // its post is sent.
+    if (qotd.configuredQotdGuildIds().length > 0) {
+        qotd.startFlushing();
+        void qotd.announceStartup();
+
+        void qotd.runQotdTick();
+        setInterval(() => {
+            void qotd.runQotdTick();
         }, 60 * 1000);
     }
 
@@ -285,6 +299,12 @@ function shutdown(signal) {
         motw.flush();
     } catch (error) {
         console.error('Failed to flush the Member of the Week state on shutdown:', error);
+    }
+
+    try {
+        qotd.flush();
+    } catch (error) {
+        console.error('Failed to flush the QOTD state on shutdown:', error);
     }
 
     process.exit(0);
