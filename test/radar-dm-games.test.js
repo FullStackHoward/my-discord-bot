@@ -286,29 +286,28 @@ test('a decided card loses its buttons; a reset one gets them back', () => {
 // Callout copy
 // ---------------------------------------------------------------------------
 
-test('the callout subtext links both channels when they are set', () => {
-    const text = radarCta({ optInChannelId: '111', gameForumsChannelId: '222' });
+test('the callout subtext links the opt-in channel when it is set', () => {
+    const text = radarCta({ optInChannelId: '111' });
 
     assert.match(text, /<#111>/);
-    assert.match(text, /<#222>/);
     assert.match(text, /\/vice-radar join/);
     assert.match(text, /multiplayer/);
     assert.match(text, /single-player/);
 });
 
-test('the callout subtext falls back to plain channel names', () => {
+test('the callout subtext falls back to a plain channel name', () => {
     const text = radarCta({});
 
     assert.match(text, /#opt-in/);
-    assert.match(text, /#games/);
     assert.ok(!text.includes('<#'));
 });
 
-test('each line of the subtext resolves on its own', () => {
-    const [first, second] = radarCta({ gameForumsChannelId: '222' }).split('\n');
+test('the single-player line links no channel', () => {
+    const [first, second] = radarCta({ optInChannelId: '111' }).split('\n');
 
-    assert.match(first, /#opt-in/);
-    assert.match(second, /<#222>/);
+    assert.match(first, /<#111>/);
+    assert.match(second, /main chat/);
+    assert.ok(!second.includes('#'));
 });
 
 test('the subtext is exactly two lines, with no blank line between them', () => {
