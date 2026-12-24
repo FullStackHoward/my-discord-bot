@@ -9,8 +9,6 @@ process.env.VG_GUILD_ID = GUILD;
 process.env.VG_RADAR_ROLE = RADAR_ROLE;
 process.env.VG_RADAR_CHANNEL = '900000000000000011';
 process.env.VG_LFG_CHANNEL = '900000000000000012';
-process.env.VG_GAME_FORUMS_CHANNEL = '900000000000000013';
-process.env.VG_GAME_CHAT_CHANNEL = '900000000000000014';
 
 // The DM registry holds undecided games by default, so the game these tests play is
 // seeded as allowed, and the registry is pointed at a scratch file rather than the repo.
@@ -189,14 +187,13 @@ test('somebody who is not on Radar is counted but never DMed', async () => {
         'the solo layout, since nobody else in the match is on Radar');
 });
 
-test('the solo DM points at the three places to find players', async () => {
+test('the solo DM links the LFG channel and names no other', async () => {
     const entry = await setRoster([member('a'), member('lurker', { optedIn: false })]);
     await radar.syncRadarDms(GUILD, GAME, entry);
 
     const text = descriptionsFor('a')[0].text;
     assert.match(text, /<#900000000000000012>/, 'the LFG channel');
-    assert.match(text, /<#900000000000000013>/, 'the game forums');
-    assert.match(text, /<#900000000000000014>/, 'game chat');
+    assert.equal(text.match(/#/g).length - 2, 1, 'no channel but LFG, besides the ## heading');
 });
 
 test('a solo DM becomes the squad layout by edit when somebody on Radar turns up', async () => {

@@ -17,7 +17,6 @@ process.env.RADAR_DM_ALLOWED_GAMES = '';
 process.env.VG_GUILD_ID = GUILD;
 process.env.VG_RADAR_ROLE = RADAR_ROLE;
 process.env.VG_RADAR_CHANNEL = RADAR_CHANNEL;
-process.env.VG_GAME_FORUMS_CHANNEL = '900000000000000013';
 process.env.VICER_ADMIN = OWNER;
 delete process.env.VG_LOG_CHANNEL;
 
@@ -373,7 +372,7 @@ test('the callout carries the new two-line subtext', async () => {
 
     assert.match(heading, /^## /);
     assert.equal(rest.length, 2);
-    assert.match(rest[1], /<#900000000000000013>/);
+    assert.match(rest[1], /in the main chat\.$/);
     assert.ok(description.length < 4096);
     assert.deepEqual(callouts[0].allowedMentions, { parse: [] });
 });

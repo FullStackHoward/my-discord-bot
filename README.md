@@ -153,14 +153,6 @@ VC_RADAR_CHANNEL=
 # blank and everything stays in the radar channel, as before.
 VG_RADAR_CALLOUT_CHANNEL=
 VC_RADAR_CALLOUT_CHANNEL=
-# Optional. Named in the DM somebody gets when nobody else on Radar is playing
-# their game, so they know where to go and round up players. Without an ID the
-# channel is still named, as plain text instead of a link. Radar is never
-# disabled over a missing one.
-VG_GAME_FORUMS_CHANNEL=
-VG_GAME_CHAT_CHANNEL=
-VC_GAME_FORUMS_CHANNEL=
-VC_GAME_CHAT_CHANNEL=
 # Games that never earn a Radar DM, comma separated, matched case-insensitively.
 # Defaults to Wordle. Discord Activities are played inside Discord with whoever
 # is already there, so a DM saying to go and find a squad for one is noise.
@@ -195,6 +187,18 @@ VG_INACTIVE_ROLE=
 VC_ACTIVE_ROLE=
 VC_INACTIVE_ROLE=
 
+# Ghost role (joined and barely showed up). Needs BOTH IDs, and the four roles above.
+# Leave blank to keep the Ghost label off.
+VG_GHOST_ROLE=
+VC_GHOST_ROLE=
+# Must be the literal string "true" before anyone is labeled Ghost. With the IDs set and
+# this false, the bot records, scans history and reports who would be a Ghost.
+GHOST_ROLES_ENABLED=false
+# Days since joining before someone can be a Ghost.
+GHOST_THRESHOLD_DAYS=30
+# The highest message count that still reads as a Ghost. 0 is allowed.
+GHOST_MAX_MESSAGES=1
+
 # Activity tuning. All optional; the defaults shown are used when unset.
 # ACTIVITY_ROLES_ENABLED must be the literal string "true" before any role is applied.
 ACTIVITY_ROLES_ENABLED=false
@@ -204,7 +208,7 @@ ACTIVITY_VOICE_MIN_MINUTES=5
 ACTIVITY_LOG_INDIVIDUAL_MAX=10
 ACTIVITY_IGNORED_CHANNELS=
 # Optional. Where the /purge DM sends people to apply again. Leave it blank so each
-# server uses its own application page (see "Inactive Purge"). A value here is used for
+# server uses its own application page (see "Purge"). A value here is used for
 # both servers.
 PURGE_REAPPLY_URL=
 
@@ -408,7 +412,7 @@ Opt-in presence matching, so squads form without anyone having to ask "who's on?
 **The DM.** One per opted-in member per streak, and only ever one: when somebody else starts the same game, the DM they already have is **edited** rather than a second one sent. Late joiners get their own DM immediately — nobody waits for a gathering window.
 
 - When at least one other person in the match is on Radar, the DM lists them by name, with a **Message** button for each (ten at most; anyone past that is still named) and a highlighted **Start a group chat** button. Anyone in the match who isn't on Radar is counted in a closing line rather than named.
-- When the recipient is the only person in the match on Radar, there is nobody to introduce, so the DM instead says how many others are playing and points at three ways to round up a squad: a lobby in the LFG channel, the game's forum post, or game chat. Each configured channel gets a jump-link button, because a `<#id>` mention is not reliable inside a DM.
+- When the recipient is the only person in the match on Radar, there is nobody to introduce, so the DM instead says how many others are playing and gives three ways to round up a squad: a lobby in the LFG channel, posting that they are looking for players, or asking around in the server. The LFG channel gets a jump-link button, because a `<#id>` mention is not reliable inside a DM.
 - Edits are gathered onto a three-second timer, so five people starting at once costs one round of edits rather than five. Nothing delays a first DM.
 - Opting in **while already playing** gets you the DM for the match you are in straight away, rather than waiting for your next presence event. Opting out mid-match drops you from everyone else's next round of edits, but leaves you counted in the headcount — tracking has never been tied to the role.
 - A DM that can't be delivered or edited (closed DMs, bot blocked, message deleted) is logged once and left alone. It is never retried, because the retry would arrive as the duplicate this design exists to avoid.
@@ -426,7 +430,7 @@ Opt-in presence matching, so squads form without anyone having to ask "who's on?
 
 Registering `/radar-dm-games` needs one PM2 restart; after that, deciding games never does.
 
-**The callout subtext** is now two lines: one for multiplayer (use `/vice-radar join` or grab the role to be pinged when others are playing), one for single-player (start a thread in the game forums channel). The `/vice-radar join` reply likewise says "For multiplayer games" rather than promising a DM for whatever you play.
+**The callout subtext** is now two lines: one for multiplayer (use `/vice-radar join` or grab the role to be pinged when others are playing), one for single-player (tell us about it in the main chat). The `/vice-radar join` reply likewise says "For multiplayer games" rather than promising a DM for whatever you play.
 
 **The group chat button** creates a **private thread** in the radar channel and adds everyone in the match who is on Radar. A bot cannot open a real group DM: that endpoint belongs to Discord's retired GameBridge SDK and needs an OAuth2 token from every person who would be in it, so a thread is the closest thing on offer. Pressing it again points at the same thread rather than making a second one, and somebody who starts the game later is added to it on the next round of edits. A button from a match that has since ended answers that it has ended. Being counted in a match is not consent to being put in a chat about it, so only opted-in members are added.
 
@@ -514,10 +518,11 @@ contract is one POST per week to `/api/gaming/weekly-game-stats/` with the `X-Bo
 header, a `games` array of `{ game_key, display_name, unique_players, total_hours, rank }`,
 upserting on `(community, week_start, game_key)`.
 
-### Activity Roles (Active / Inactive)
+### Activity Roles (Active / Inactive / Ghost)
 
 A daily sweep labels every eligible member on the two main servers with one of two
-hoisted roles, so active members group above inactive ones on the member list.
+hoisted roles, so active members group above inactive ones on the member list. A third
+label, Ghost, is optional (see "Ghost label" below).
 
 **What counts as activity:** messages in guild channels (threads and forum posts
 included), and voice or stage sessions of at least `ACTIVITY_VOICE_MIN_MINUTES`. A voice
@@ -573,23 +578,70 @@ member carrying Inactive (moved back to Active) and a member carrying no label y
 (labeled for the first time). Exempt members are left alone, and anyone already carrying
 Active short-circuits on a single cache lookup, so ordinary chatter costs no API calls.
 
-### Inactive Purge (`/purge`)
+#### Ghost label
+
+A Ghost is someone who joined and barely showed up. A member is a Ghost when they are not
+exempt for any reason above, joined at least `GHOST_THRESHOLD_DAYS` ago, have sent
+`GHOST_MAX_MESSAGES` or fewer messages since joining, and have never had a qualifying voice
+or event session. Messages and voice count across both main servers together, under the same
+rules as activity, so one message in each server is two messages.
+
+- **Ghost comes before Active.** One message last week does not make someone who joined months
+  ago Active. A Ghost's first message leaves them a Ghost, and a second makes them Active.
+- **Settling in.** While the label is live, a member who joined under `GHOST_THRESHOLD_DAYS`
+  ago and has not shown enough yet carries no label instead of Inactive.
+- **It does not come back.** Once a member has sent enough messages or had a voice session,
+  they are marked as engaged in each main server they belong to. If they go quiet later they
+  read as Inactive, not Ghost. Leaving a server removes that server's record, so someone who
+  left and rejoined starts again, unless they stayed engaged in the other server.
+
+**Both servers or neither.** The label needs both Ghost role IDs. With them set and
+`GHOST_ROLES_ENABLED=false` the bot rehearses: it counts messages, scans history, and posts a
+"Would Be Ghost" list when the scan finishes and with every daily sweep. No role or
+classification changes. `ACTIVITY_ROLES_ENABLED` must also be `true` for the role to apply.
+
+**History scan.** The seeding below covers 30 days and cannot count messages, so a separate
+scan reads both servers back to when current members joined. It checkpoints after each channel.
+Nobody is a Ghost, and labels work as if the feature were off, until the scan is complete in
+both servers.
+
+- A channel that fails to read, or that reaches the 100,000 message limit for one pass, leaves
+  the scan `incomplete`. It carries on before the next daily sweep, or on a restart.
+- Channels the bot has no access to do not block it. The completion report lists them. Someone
+  who only posted there looks like a Ghost, so review the list before switching the label on.
+- After a restart, or a dropped connection that could not be resumed, the bot reads everything
+  since its last saved heartbeat before the scan counts as complete again. Messages found this
+  way also update "last active", so someone who posted while the bot was offline is not read as
+  Inactive. This needs both Ghost role IDs set, but not `GHOST_ROLES_ENABLED`.
+- Known gaps: Discord has no voice history, deleted messages cannot be seen, and archived
+  private threads may be missed. Voice before the Ghost roles were configured is known only if
+  it was the last thing the member did.
+
+Raising `GHOST_MAX_MESSAGES` later does not bring back members already marked as engaged.
+
+### Purge (`/purge`)
 
 Owner-only, discretionary, and **never automatic**. `/purge` removes members who
-currently hold that server's Inactive role — there is no separate purge window and no
-`days` option. The 30-day label is the only time-based rule; when to act on it is the
-owner's call.
+currently hold the role named by its required `target` option: `ghosts`, `inactive` or
+`both`. There is no separate purge window and no `days` option. The labels are the only
+time-based rules; when to act on them is the owner's call.
+
+A member is removable only when the label they carry matches their computed status and that
+status is in the target. `ghosts` and `both` are refused unless `GHOST_ROLES_ENABLED` is true
+and the history scan is complete in both servers, at the preview and again on confirm.
 
 Nothing is removed without an explicit confirmation:
 
 1. `/purge` always produces a **dry run** first, listing candidates longest-inactive
    first, with each skip category counted.
-2. Exempt members, anyone who now reads as active despite a stale Inactive role, and
-   anyone the bot cannot remove are all held back and listed separately.
+2. Exempt members, anyone who now reads as active despite a stale role, anyone whose label
+   does not match their status, and anyone the bot cannot remove are all held back and listed
+   separately.
 3. A danger-styled **Confirm** button (plus Cancel) is attached, usable only by the owner
    who generated that preview, expiring after 5 minutes.
 4. On confirm, candidates are **recomputed** and only the intersection with the preview is
-   acted on, so anyone who became active, got exempted, or left in between is dropped.
+   acted on, so anyone who became active, got exempted, or left in between is dropped. Each
+   member is checked once more right before their own removal.
 5. Each member is DM'd (by default), then removed, with a log line written as they are
    processed. The `send_dm` option on `/purge` is **required**, so whether to DM is an
    explicit decision on every run rather than a default that can be forgotten — and it needs
@@ -601,7 +653,7 @@ Nothing is removed without an explicit confirmation:
 
 **By design there is no automatic removal anywhere in this feature:** no timer, flag,
 env var, or startup path can trigger a purge or skip the confirmation, and a bot restart
-mid-purge does not resume it. Holding the Inactive role is a label and nothing more.
+mid-purge does not resume it. Holding the Inactive or Ghost role is a label and nothing more.
 
 `/purge` is one of only two code paths that remove
 a member from a main server. The other is `lib/applications/removal.js`, used by Deny and,
@@ -609,15 +661,16 @@ while its removals are switched on, the waiting room (see "Applications").
 
 Related commands, both owner-only:
 
-- `/activity summary [list]` — counts of active, inactive and exempt (by reason), seeding
-  status, and how many members `/purge` would currently list.
-- `/activity user <member>` — one member's status, last activity and last signal.
+- `/activity summary [list]`: counts of active, inactive, Ghost and exempt (by reason),
+  seeding status, and how many members hold each role `/purge` can target.
+- `/activity user <member>`: one member's status, last activity, last signal, message count
+  (0, 1 or 2+) and whether they have had a voice session.
 - `/purge-exempt add|remove|list` — an exempted member carries neither role and is never
   purged, exactly like staff.
 - `/purge-exempt clear [note_contains]` — the bulk undo. Removes manual exemptions and returns
   those members to normal labeling, with a preview and a Confirm press, exactly like `/purge`.
   Use `note_contains` to clear a temporary batch (say everything noted "oct purge hold") while
-  keeping long-term exemptions. This changes **labels only**: members who come back as Inactive
+  keeping long-term exemptions. This changes **labels only**: members who come back as Inactive or Ghost
   stay in the server until a later `/purge` you confirm. The run posts a report plus a recovery
   JSON of the removed entries, so any of them can be re-added with `/purge-exempt add`.
 
@@ -1009,6 +1062,14 @@ privileged and need no Developer Portal toggle — the code requesting them is e
 3. The bot's top role must sit above both.
 4. Add the activity env vars to the server `.env` by hand — it is not in version control.
 
+For the Ghost label:
+
+1. Create a Ghost role in both servers, below the bot's top role.
+2. Add `VG_GHOST_ROLE` and `VC_GHOST_ROLE`, leave `GHOST_ROLES_ENABLED=false`, and restart.
+3. Read the scan report, including its skipped channels, and the "Would Be Ghost" list.
+4. Set `GHOST_ROLES_ENABLED=true` and restart. The first sweep, 20 minutes later, applies the
+   role. `/purge target:ghosts` finds nobody before that.
+
 ---
 
 ## Project Structure
@@ -1062,7 +1123,8 @@ vice-community-bot/
 │   ├── activity/
 │   │   ├── index.js                # State, signal capture, classification, role swaps
 │   │   ├── seeding.js              # One-time message-history backfill (resumable)
-│   │   ├── role-sweep.js           # Daily Active/Inactive labeling
+│   │   ├── ghost-scan.js           # Full message-history count for the Ghost label
+│   │   ├── role-sweep.js           # Daily Active/Inactive/Ghost labeling
 │   │   ├── purge.js                # /purge and /purge-exempt (activity's only removal path)
 │   │   └── report.js               # /activity
 │   ├── gamer-id/

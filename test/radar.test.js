@@ -263,7 +263,7 @@ test('the icon becomes a thumbnail, and its absence costs only the icon', () => 
 function solo(overrides = {}) {
     const payload = plan.buildSoloDm({
         gameName: 'Helldivers 2', guildId: 'g1', guildName: 'Vice Gamers', totalCount: 3,
-        channels: { lfgId: 'lfg1', gameForumsId: 'for1', gameChatId: 'chat1' },
+        channels: { lfgId: 'lfg1' },
         ...overrides
     });
 
@@ -282,25 +282,23 @@ test('the solo DM offers all three ways to find players', () => {
     const { description } = solo();
 
     assert.match(description, /Start a lobby in <#lfg1> with `\/lobby now` or `\/lobby create`/);
-    assert.match(description, /Find Helldivers 2 in <#for1> and ask for players/);
-    assert.match(description, /ask around in <#chat1>/);
+    assert.match(description, /Post that you're looking for Helldivers 2 players/);
+    assert.match(description, /ask around in the server/);
     assert.match(description, /Nobody else playing it has opted in to Vice Radar yet/);
     assert.match(description, /Vice Gamers/, 'and names the server it is talking about');
 });
 
 test('an unconfigured channel falls back to plain text rather than breaking the DM', () => {
-    const { description, rows } = solo({ channels: { lfgId: 'lfg1' } });
+    const { description, rows } = solo({ channels: {} });
 
-    assert.match(description, /<#lfg1>/);
-    assert.match(description, /#game-forums/);
-    assert.match(description, /#game-chat/);
-    assert.equal(rows.flatMap(row => row.components).length, 1, 'only the known channel gets a button');
+    assert.match(description, /#lfg/);
+    assert.equal(rows.flatMap(row => row.components).length, 0, 'no button without a known channel');
 });
 
-test('each known channel also gets a jump button, since a DM mention may not link', () => {
+test('the LFG channel also gets a jump button, since a DM mention may not link', () => {
     const buttons = solo().rows.flatMap(row => row.components);
 
-    assert.deepEqual(buttons.map(b => b.label), ['Go to LFG', 'Game forums', 'Game chat']);
+    assert.deepEqual(buttons.map(b => b.label), ['Go to LFG']);
     assert.equal(buttons[0].url, 'https://discord.com/channels/g1/lfg1');
     assert.ok(buttons.every(b => b.style === 5), 'all links');
 });

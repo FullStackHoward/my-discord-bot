@@ -10,6 +10,7 @@ const {
     ACTIVITY_VOICE_TICK_INTERVAL_MS,
     ACTIVITY_ROLE_SWEEP_INTERVAL_MS,
     ACTIVITY_ROLE_SWEEP_START_DELAY_MS,
+    GHOST_SCAN_START_DELAY_MS,
     GAMER_ID_RECONCILE_INTERVAL_MS,
     GAMER_ID_RECONCILE_START_DELAY_MS,
     INTRO_RECONCILE_INTERVAL_MS,
@@ -31,6 +32,7 @@ const gameDigest = require('./lib/radar/game-digest');
 const radarDmGames = require('./lib/radar/dm-games');
 const activity = require('./lib/activity');
 const activitySeeding = require('./lib/activity/seeding');
+const ghostScan = require('./lib/activity/ghost-scan');
 const activityRoleSweep = require('./lib/activity/role-sweep');
 const gamerId = require('./lib/gamer-id');
 const introductions = require('./lib/introductions');
@@ -75,10 +77,25 @@ client.once('ready', () => {
     }, ACTIVITY_VOICE_TICK_INTERVAL_MS);
 
     setInterval(() => {
+        // Saved with the counts it vouches for, so a restart knows where a gap begins.
+        activity.recordGhostHeartbeat();
         activity.flushActivityState();
     }, ACTIVITY_STATE_FLUSH_INTERVAL_MS);
 
-    void activitySeeding.runSeedingForAllGuilds();
+    const seeded = activitySeeding.runSeedingForAllGuilds();
+
+    // The Ghost history scan, after seeding so the two never read history at once. Later
+    // boots only read what was missed while the bot was away.
+    setTimeout(() => {
+        void seeded.then(() => ghostScan.runGhostScan());
+    }, GHOST_SCAN_START_DELAY_MS);
+
+    // Registered here so it never sees the first connection, only a later one that could
+    // not be resumed. Discord does not replay the messages in between.
+    client.on('shardReady', () => {
+        activity.noteGhostGap();
+        void ghostScan.runGhostScan();
+    });
 
     // Offset from reconciliation, the other full-member-list job, which runs at boot.
     setTimeout(() => {
